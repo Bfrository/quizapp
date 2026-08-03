@@ -1,0 +1,212 @@
+/**
+ * shared/questionTypes.js
+ * -----------------------------------------------------------------------------
+ * THE question type registry. This is the single place that describes what
+ * question types exist and what a valid "draft" (the payload the host sends to
+ * create a question) looks like for each one.
+ *
+ * >>> ADDING A NEW QUESTION TYPE <<<
+ * See the "How to add a new question type" section of the README. In short:
+ *   1. add an id to QUESTION_TYPES below
+ *   2. add a definition to QUESTION_TYPE_DEFS (label, flags, validateDraft)
+ *   3. add a grader in server/game/grading.js
+ *   4. add host-builder + player-answer UI in public/js/host.js / player.js
+ *
+ * Browser global: window.Quiz.QUESTION_TYPES / window.Quiz.QUESTION_TYPE_DEFS
+ */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) {
+    module.exports = factory(require('./text.js'));
+  } else {
+    root.Quiz = root.Quiz || {};
+    const exported = factory(root.Quiz.TEXT);
+    root.Quiz.QUESTION_TYPES = exported.QUESTION_TYPES;
+    root.Quiz.QUESTION_TYPE_DEFS = exported.QUESTION_TYPE_DEFS;
+    root.Quiz.validateQuestionDraft = exported.validateQuestionDraft;
+    root.Quiz.listQuestionTypes = exported.listQuestionTypes;
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (TEXT) {
+  const { LIMITS, cleanText } = TEXT;
+
+  const QUESTION_TYPES = {
+    SINGLE_ANSWER: 'single_answer',
+    MULTI_SELECT: 'multi_select',
+    DRAWING: 'drawing',
+  };
+
+  /**
+   * Each definition:
+   *   id            - the wire value
+   *   label         - shown in the host UI
+   *   description   - shown in the host UI
+   *   autoGraded    - true  => server grades answers the moment the question locks
+   *                   false => host grades manually during the HOST_REVIEW phase
+   *   hasGuessPhase - true  => after answering there is a second "guess someone
+   *                            else's submission" phase (drawing questions)
+   *   answerKind    - hint for the player UI renderer:
+   *                   'text' | 'options' | 'canvas'
+   *   validateDraft(draft) -> { errors: string[], data: object }
+   *                   `data` holds the type-specific fields that get copied onto
+   *                   the created question. Runs on BOTH client and server.
+   */
+  const QUESTION_TYPE_DEFS = {
+    [QUESTION_TYPES.SINGLE_ANSWER]: {
+      id: QUESTION_TYPES.SINGLE_ANSWER,
+      label: 'Single answer',
+      description:
+        'You type the correct answer. Players type their answer; matching is case-insensitive.',
+      autoGraded: true,
+      hasGuessPhase: false,
+      answerKind: 'text',
+      validateDraft(draft) {
+        const errors = [];
+        const correctAnswer = cleanText(draft.correctAnswer, LIMITS.ANSWER_MAX);
+        if (!correctAnswer) errors.push('Enter the correct answer.');
+        // acceptedAnswers lets you allow synonyms later; kept as a first-class
+        // field so alternate spellings are easy to add without a schema change.
+        const acceptedAnswers = Array.isArray(draft.acceptedAnswers)
+          ? draft.acceptedAnswers
+              .map((a) => cleanText(a, LIMITS.ANSWER_MAX))
+              .filter(Boolean)
+          : [];
+        return { errors, data: { correctAnswer, acceptedAnswers } };
+      },
+    },
+
+    [QUESTION_TYPES.MULTI_SELECT]: {
+      id: QUESTION_TYPES.MULTI_SELECT,
+      label: 'Options (one or more correct)',
+      description:
+        'You provide answer options and mark one or more as correct. Players pick from the options.',
+      autoGraded: true,
+      hasGuessPhase: false,
+      answerKind: 'options',
+      validateDraft(draft) {
+        const errors = [];
+        const rawOptions = Array.isArray(draft.options) ? draft.options : [];
+        const options = rawOptions
+          .map((opt, i) => ({
+            id: `o${i + 1}`,
+            text: cleanText(opt && opt.text, LIMITS.OPTION_TEXT_MAX),
+            correct: Boolean(opt && opt.correct),
+          }))
+          .filter((opt) => opt.text.length > 0);
+
+        if (options.length < LIMITS.OPTIONS_MIN) {
+          errors.push(`Add at least ${LIMITS.OPTIONS_MIN} options.`);
+        }
+        if (options.length > LIMITS.OPTIONS_MAX) {
+          errors.push(`No more than ${LIMITS.OPTIONS_MAX} options.`);
+        }
+        const correctCount = options.filter((o) => o.correct).length;
+        if (correctCount === 0) errors.push('Mark at least one option as correct.');
+
+        return {
+          errors,
+          data: {
+            options,
+            // Derived, not host-configured: if several options are correct the
+            // player UI must allow multiple selections.
+            allowMultiple: correctCount > 1,
+          },
+        };
+      },
+    },
+
+    [QUESTION_TYPES.DRAWING]: {
+      id: QUESTION_TYPES.DRAWING,
+      label: 'Drawing + guess',
+      description:
+        'Every player gets a secret word to draw. Drawings are then shuffled and each player guesses what someone else drew. You grade the guesses by hand.',
+      autoGraded: false,
+      hasGuessPhase: true,
+      answerKind: 'canvas',
+      validateDraft(draft) {
+        const errors = [];
+        const guessTimeLimitSeconds = clampTime(
+          draft.guessTimeLimitSeconds,
+          draft.timeLimitSeconds
+        );
+        if (guessTimeLimitSeconds == null) {
+          errors.push(
+            `Guessing time must be between ${LIMITS.TIME_LIMIT_MIN_SECONDS} and ${LIMITS.TIME_LIMIT_MAX_SECONDS} seconds.`
+          );
+        }
+        return { errors, data: { guessTimeLimitSeconds } };
+      },
+    },
+  };
+
+  function clampTime(value, fallback) {
+    const n = Number(value != null && value !== '' ? value : fallback);
+    if (!Number.isFinite(n)) return null;
+    const rounded = Math.round(n);
+    if (
+      rounded < LIMITS.TIME_LIMIT_MIN_SECONDS ||
+      rounded > LIMITS.TIME_LIMIT_MAX_SECONDS
+    ) {
+      return null;
+    }
+    return rounded;
+  }
+
+  /**
+   * Validate a question draft coming from the host UI.
+   * @returns {{ ok: boolean, errors: string[], question?: object }}
+   *   `question` contains only sanitised, type-checked fields and is safe to
+   *   store on the room (the server adds id/index/timing itself).
+   */
+  function validateQuestionDraft(draft) {
+    const errors = [];
+    const input = draft && typeof draft === 'object' ? draft : {};
+
+    const def = QUESTION_TYPE_DEFS[input.type];
+    if (!def) {
+      return { ok: false, errors: ['Unknown question type.'] };
+    }
+
+    const prompt = cleanText(input.prompt, LIMITS.PROMPT_MAX);
+    // Drawing questions don't strictly need a prompt (the word is the prompt),
+    // every other type does.
+    if (!prompt && def.id !== QUESTION_TYPES.DRAWING) {
+      errors.push('Enter the question text.');
+    }
+
+    const timeLimitSeconds = clampTime(input.timeLimitSeconds, null);
+    if (timeLimitSeconds == null) {
+      errors.push(
+        `Timer must be between ${LIMITS.TIME_LIMIT_MIN_SECONDS} and ${LIMITS.TIME_LIMIT_MAX_SECONDS} seconds.`
+      );
+    }
+
+    const { errors: typeErrors, data } = def.validateDraft(input);
+    errors.push(...typeErrors);
+
+    if (errors.length) return { ok: false, errors };
+
+    return {
+      ok: true,
+      errors: [],
+      question: Object.assign(
+        { type: def.id, prompt, timeLimitSeconds },
+        data
+      ),
+    };
+  }
+
+  /** Ordered list for rendering a type picker. */
+  function listQuestionTypes() {
+    return Object.values(QUESTION_TYPE_DEFS).map((def) => ({
+      id: def.id,
+      label: def.label,
+      description: def.description,
+    }));
+  }
+
+  return {
+    QUESTION_TYPES,
+    QUESTION_TYPE_DEFS,
+    validateQuestionDraft,
+    listQuestionTypes,
+  };
+});

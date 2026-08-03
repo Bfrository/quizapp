@@ -1,0 +1,446 @@
+/**
+ * public/js/host.js
+ * -----------------------------------------------------------------------------
+ * The host's side of the UI: room code + QR, the live question builder, live
+ * submission tracking, manual grading of drawing guesses, and the scoreboard.
+ *
+ * `render(snapshot)` is the only entry point and is called for every ROOM_SYNC.
+ * It is a pure function of the snapshot: pick a screen from `snapshot.phase`,
+ * fill it in. Nothing is remembered between calls except two deliberate
+ * caches (`renderedQr`, `reviewSignature`) that exist to avoid destroying DOM
+ * the host might be interacting with.
+ *
+ * >>> ADDING A NEW QUESTION TYPE <<<
+ * Two places here: `buildTypeFields` visibility is automatic (add a
+ * `<div class="type-fields" data-for-type="your_type">` in index.html), and
+ * `collectDraft` needs a branch that reads your fields into the draft.
+ */
+(function (Quiz) {
+  const EVENTS = Quiz.EVENTS;
+  const PHASES = Quiz.PHASES;
+  const TYPES = Quiz.QUESTION_TYPES;
+  const ui = Quiz.ui;
+  const { $, el } = ui;
+
+  let renderedQr = null; // avoid re-decoding the same QR image every snapshot
+  let reviewSignature = null; // avoid rebuilding grading cards the host is using
+
+  // ==========================================================================
+  // one-time wiring
+  // ==========================================================================
+  function init() {
+    populateTypeSelect();
+    addOptionRow();
+    addOptionRow();
+    addOptionRow();
+    addOptionRow();
+
+    $('q-type').addEventListener('change', onTypeChange);
+    onTypeChange();
+
+    $('btn-add-option').addEventListener('click', () => addOptionRow());
+
+    $('form-question').addEventListener('submit', (event) => {
+      event.preventDefault();
+      askQuestion();
+    });
+
+    $('btn-lock').addEventListener('click', () => {
+      // The button covers both closing answers and closing guessing; which one
+      // depends on the phase it was rendered for.
+      const action = $('btn-lock').dataset.action;
+      Quiz.net.emit(action === 'guessing' ? EVENTS.HOST_LOCK_GUESSING : EVENTS.HOST_LOCK_QUESTION);
+    });
+
+    $('btn-reveal').addEventListener('click', () => Quiz.net.emit(EVENTS.HOST_REVEAL_RESULTS));
+    $('btn-next').addEventListener('click', () => Quiz.net.emit(EVENTS.HOST_NEXT_QUESTION));
+    $('btn-end-quiz').addEventListener('click', () => Quiz.net.emit(EVENTS.HOST_END_QUIZ));
+    $('btn-end-quiz-lobby').addEventListener('click', () => Quiz.net.emit(EVENTS.HOST_END_QUIZ));
+  }
+
+  function populateTypeSelect() {
+    const select = $('q-type');
+    ui.replaceChildren(
+      select,
+      Quiz.listQuestionTypes().map((type) =>
+        el('option', { text: type.label, attrs: { value: type.id } })
+      )
+    );
+  }
+
+  /** Show only the fields belonging to the selected type. */
+  function onTypeChange() {
+    const type = $('q-type').value;
+    const def = Quiz.QUESTION_TYPE_DEFS[type] || {};
+    ui.setText('q-type-help', def.description || '');
+
+    document.querySelectorAll('.type-fields').forEach((node) => {
+      node.hidden = node.dataset.forType !== type;
+    });
+
+    // Drawing questions get their word from the word list, so the free-text
+    // prompt becomes an optional extra instruction.
+    const isDrawing = type === TYPES.DRAWING;
+    $('field-prompt').hidden = false;
+    $('q-prompt').placeholder = isDrawing
+      ? 'Optional instruction, e.g. "no words or numbers!"'
+      : 'Which planet is closest to the sun?';
+    ui.setText('q-time-label', isDrawing ? 'Drawing time (seconds)' : 'Answer time (seconds)');
+  }
+
+  function addOptionRow(text, correct) {
+    const row = el('div', { className: 'option-row' }, [
+      el('input', {
+        className: 'input option-text',
+        attrs: {
+          type: 'text',
+          maxlength: String(Quiz.TEXT.LIMITS.OPTION_TEXT_MAX),
+          placeholder: 'Answer option',
+          value: text || '',
+        },
+      }),
+      el('label', { className: 'option-correct' }, [
+        el('input', {
+          className: 'option-correct-box',
+          attrs: Object.assign({ type: 'checkbox' }, correct ? { checked: 'checked' } : {}),
+        }),
+        el('span', { text: 'correct' }),
+      ]),
+    ]);
+    $('q-options').appendChild(row);
+  }
+
+  /** Read the form into a draft object shaped for shared/questionTypes.js. */
+  function collectDraft() {
+    const type = $('q-type').value;
+    const draft = {
+      type,
+      prompt: $('q-prompt').value,
+      timeLimitSeconds: Number($('q-time').value),
+    };
+
+    if (type === TYPES.SINGLE_ANSWER) {
+      draft.correctAnswer = $('q-correct-answer').value;
+    } else if (type === TYPES.MULTI_SELECT) {
+      draft.options = Array.from($('q-options').querySelectorAll('.option-row')).map((row) => ({
+        text: row.querySelector('.option-text').value,
+        correct: row.querySelector('.option-correct-box').checked,
+      }));
+    } else if (type === TYPES.DRAWING) {
+      draft.guessTimeLimitSeconds = Number($('q-guess-time').value);
+    }
+
+    return draft;
+  }
+
+  function askQuestion() {
+    const draft = collectDraft();
+
+    // Validated with the exact same function the server will run. This is only
+    // to give instant feedback -- the server re-validates regardless.
+    const validation = Quiz.validateQuestionDraft(draft);
+    if (!validation.ok) {
+      ui.setText('q-errors', validation.errors.join(' '));
+      ui.setHidden('q-errors', false);
+      return;
+    }
+    ui.setHidden('q-errors', true);
+
+    Quiz.net.emit(EVENTS.HOST_CREATE_QUESTION, { draft }, (response) => {
+      if (response && response.ok) {
+        resetBuilder();
+      } else if (response && response.errors) {
+        ui.setText('q-errors', response.errors.join(' '));
+        ui.setHidden('q-errors', false);
+      }
+    });
+  }
+
+  /** Clear the answer fields but keep the type and timer, which usually repeat. */
+  function resetBuilder() {
+    $('q-prompt').value = '';
+    $('q-correct-answer').value = '';
+    $('q-options').textContent = '';
+    addOptionRow();
+    addOptionRow();
+    addOptionRow();
+    addOptionRow();
+  }
+
+  // ==========================================================================
+  // rendering
+  // ==========================================================================
+  /** @param {object} snapshot the host view from server/sockets/sync.js */
+  function render(snapshot) {
+    switch (snapshot.phase) {
+      case PHASES.LOBBY:
+        renderLobby(snapshot);
+        ui.showScreen('screen-host-lobby');
+        break;
+      case PHASES.QUESTION_ACTIVE:
+      case PHASES.DRAWING_GUESSING:
+        renderLive(snapshot);
+        ui.showScreen('screen-host-live');
+        break;
+      case PHASES.HOST_REVIEW:
+        renderReview(snapshot);
+        ui.showScreen('screen-host-review');
+        break;
+      case PHASES.QUESTION_RESULTS:
+        renderResults(snapshot);
+        ui.showScreen('screen-host-results');
+        break;
+      case PHASES.FINISHED:
+        ui.renderLeaderboard($('final-leaderboard'), snapshot.ranking || [], null);
+        ui.showScreen('screen-final');
+        break;
+      default:
+        break;
+    }
+  }
+
+  function renderLobby(snapshot) {
+    ui.setText('host-room-code', snapshot.roomCodeDisplay);
+    ui.setText('host-join-url', snapshot.joinUrl || '');
+
+    if (snapshot.qrDataUrl && snapshot.qrDataUrl !== renderedQr) {
+      $('host-qr').src = snapshot.qrDataUrl;
+      $('host-qr').hidden = false;
+      renderedQr = snapshot.qrDataUrl;
+    }
+
+    renderPlayerList(snapshot.players);
+    ui.setText('host-player-count', String(snapshot.players.length));
+
+    const asked = snapshot.totalQuestions;
+    ui.setText(
+      'builder-title',
+      asked === 0 ? 'Create the first question' : `Create question ${asked + 1}`
+    );
+    ui.setHidden('btn-end-quiz-lobby', asked === 0);
+  }
+
+  function renderPlayerList(players) {
+    const list = $('host-player-list');
+    if (players.length === 0) {
+      ui.replaceChildren(list, [
+        el('li', { className: 'empty', text: 'Nobody yet — share the code above.' }),
+      ]);
+      return;
+    }
+    ui.replaceChildren(
+      list,
+      players.map((player) =>
+        el('li', {}, [
+          el('span', { className: 'dot' + (player.connected ? '' : ' is-off') }),
+          el('span', { className: 'name', text: player.name }),
+          el('span', {
+            className: 'meta',
+            text: player.connected ? `${player.score} pts` : 'reconnecting…',
+          }),
+        ])
+      )
+    );
+  }
+
+  function renderLive(snapshot) {
+    const question = snapshot.question;
+    const live = snapshot.live || {};
+    if (!question) return;
+
+    const isGuessing = snapshot.phase === PHASES.DRAWING_GUESSING;
+    const isDrawing = question.type === TYPES.DRAWING;
+
+    ui.setText('live-qnum', `Question ${snapshot.questionNumber}`);
+    ui.setDeadline('live-countdown', isGuessing ? question.guessEndsAt : question.endsAt);
+
+    ui.setText(
+      'live-prompt',
+      question.prompt || (isDrawing ? 'Everyone is drawing their secret word' : '')
+    );
+
+    if (isGuessing) {
+      ui.setText('live-subtitle', 'Players are guessing each other’s drawings.');
+    } else if (isDrawing) {
+      ui.setText('live-subtitle', 'Players are drawing. Each got a different word.');
+    } else {
+      const def = Quiz.QUESTION_TYPE_DEFS[question.type] || {};
+      ui.setText('live-subtitle', def.label || '');
+    }
+
+    // Only the host sees the answer key while the question is open.
+    ui.setText(
+      'live-answer-key',
+      question.correctAnswerText ? `Correct answer: ${question.correctAnswerText}` : ''
+    );
+
+    ui.setText('live-status-title', isGuessing ? 'Guesses' : isDrawing ? 'Drawings' : 'Answers');
+    const done = isGuessing ? live.guessedCount || 0 : live.submittedCount || 0;
+    const total = isGuessing ? live.expectedGuessCount || 0 : live.playerCount || 0;
+    ui.setText('live-status-count', `${done} / ${total}`);
+
+    renderSubmissionStatus(live.submissionStatus || [], { isDrawing, isGuessing });
+
+    const button = $('btn-lock');
+    button.dataset.action = isGuessing ? 'guessing' : 'question';
+    button.textContent = isGuessing ? 'Close guessing now' : 'Close answers now';
+  }
+
+  function renderSubmissionStatus(rows, { isDrawing, isGuessing }) {
+    const list = $('live-status-list');
+    if (rows.length === 0) {
+      ui.replaceChildren(list, [el('li', { className: 'empty', text: 'No players in the room.' })]);
+      return;
+    }
+    ui.replaceChildren(
+      list,
+      rows.map((row) => {
+        const submitted = isGuessing ? row.hasGuess : isDrawing ? row.hasDrawing : row.hasAnswer;
+        return el('li', {}, [
+          el('span', { className: 'dot' + (row.connected ? '' : ' is-off') }),
+          el('span', { className: 'name', text: row.name }),
+          // The host is shown each player's secret word so they can follow along
+          // and later grade the guesses.
+          isDrawing && row.word ? el('span', { className: 'meta', text: row.word }) : null,
+          el('span', {
+            className: 'tick ' + (submitted ? 'is-good' : 'is-pending'),
+            text: submitted ? '✓' : '…',
+          }),
+        ]);
+      })
+    );
+  }
+
+  /**
+   * The manual grading screen for drawing questions. Rebuilt only when
+   * something actually changed, so a half-typed point value isn't wiped by an
+   * unrelated snapshot (e.g. another player reconnecting).
+   */
+  function renderReview(snapshot) {
+    const items = (snapshot.live && snapshot.live.reviewItems) || [];
+    const ungraded = (snapshot.live && snapshot.live.ungradedCount) || 0;
+    ui.setText(
+      'review-remaining',
+      ungraded > 0 ? `${ungraded} left to grade` : 'all graded'
+    );
+
+    const signature = JSON.stringify(
+      items.map((item) => [item.guesserId, item.correct, item.pointsAwarded, item.hasGuess])
+    );
+    if (signature === reviewSignature) return;
+    reviewSignature = signature;
+
+    const container = $('review-list');
+    if (items.length === 0) {
+      ui.replaceChildren(container, [
+        el('div', { className: 'card' }, [
+          el('p', {
+            className: 'sub',
+            text: 'Nobody had a drawing to guess this round. Show the results to move on.',
+          }),
+        ]),
+      ]);
+      return;
+    }
+
+    ui.replaceChildren(container, items.map(reviewCard));
+  }
+
+  function reviewCard(item) {
+    const graded = item.correct !== null;
+    const card = el('div', {
+      className:
+        'review-card' +
+        (graded ? (item.correct ? ' is-graded-good' : ' is-graded-bad') : ''),
+    });
+
+    if (item.imageData) {
+      card.appendChild(
+        el('img', {
+          className: 'drawing',
+          attrs: { src: item.imageData, alt: `Drawing by ${item.drawerName}` },
+        })
+      );
+    }
+
+    card.appendChild(
+      el('p', { className: 'review-meta', text: `${item.drawerName} drew: ${item.word}` })
+    );
+    card.appendChild(
+      el('p', { className: 'review-meta', text: `${item.guesserName} guessed:` })
+    );
+    card.appendChild(
+      el('p', {
+        className: 'review-guess',
+        text: item.hasGuess && item.guess ? `“${item.guess}”` : '(no guess submitted)',
+      })
+    );
+
+    if (!item.hasGuess) {
+      card.appendChild(
+        el('p', { className: 'sub small', text: 'Nothing to grade — counts as incorrect.' })
+      );
+      return card;
+    }
+
+    // Optional custom point value; blank means "the standard amount".
+    const pointsInput = el('input', {
+      className: 'input input-num',
+      attrs: { type: 'number', min: '0', placeholder: 'pts', 'aria-label': 'Points to award' },
+    });
+
+    const correctButton = el('button', {
+      className: 'btn btn-good btn-sm' + (item.correct === true ? ' is-selected' : ''),
+      text: 'Correct',
+      attrs: { type: 'button' },
+    });
+    correctButton.addEventListener('click', () => {
+      Quiz.net.emit(EVENTS.HOST_GRADE_GUESS, {
+        guesserId: item.guesserId,
+        correct: true,
+        points: pointsInput.value === '' ? undefined : Number(pointsInput.value),
+      });
+    });
+
+    const wrongButton = el('button', {
+      className: 'btn btn-bad btn-sm' + (item.correct === false ? ' is-selected' : ''),
+      text: 'Incorrect',
+      attrs: { type: 'button' },
+    });
+    wrongButton.addEventListener('click', () => {
+      Quiz.net.emit(EVENTS.HOST_GRADE_GUESS, { guesserId: item.guesserId, correct: false });
+    });
+
+    card.appendChild(el('div', { className: 'row row-wrap' }, [correctButton, wrongButton, pointsInput]));
+    if (graded) {
+      card.appendChild(
+        el('p', { className: 'review-meta', text: `Awarded ${item.pointsAwarded} points` })
+      );
+    }
+    return card;
+  }
+
+  function renderResults(snapshot) {
+    const question = snapshot.question;
+    ui.setText('results-qnum', String(snapshot.questionNumber));
+    ui.setText(
+      'results-prompt',
+      question ? question.prompt || 'Drawing round' : ''
+    );
+    ui.setText(
+      'results-answer-key',
+      question && question.correctAnswerText
+        ? `Correct answer: ${question.correctAnswerText}`
+        : ''
+    );
+    ui.renderLeaderboard($('results-scoreboard'), ui.sortByScore(snapshot.players), null);
+  }
+
+  /** Reset per-room caches so a new room re-renders from scratch. */
+  function reset() {
+    renderedQr = null;
+    reviewSignature = null;
+  }
+
+  Quiz.host = { init, render, reset };
+})((window.Quiz = window.Quiz || {}));

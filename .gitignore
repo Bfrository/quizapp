@@ -1,0 +1,14 @@
+node_modules/
+
+# Local editor/tool settings, not meant to be shared
+.claude/settings.local.json
+
+# Original project brief, kept locally but not published
+prompt.txt
+
+npm-debug.log*
+.env
+.env.local
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,186 @@
+/**
+ * public/js/ui.js
+ * -----------------------------------------------------------------------------
+ * Small DOM helpers shared by host.js and player.js: screen switching, toasts,
+ * element building and the countdown ticker.
+ *
+ * Everything that renders user-supplied text (names, answers, guesses) does so
+ * via textContent, never innerHTML -- a display name is arbitrary text and must
+ * never be able to inject markup.
+ */
+(function (Quiz) {
+  /** @returns {HTMLElement} */
+  function $(id) {
+    return document.getElementById(id);
+  }
+
+  /**
+   * Build an element.
+   * @param {string} tag
+   * @param {{className?: string, text?: string, attrs?: object}} [options]
+   * @param {Array<Node|null>} [children]
+   */
+  function el(tag, options, children) {
+    const node = document.createElement(tag);
+    const opts = options || {};
+    if (opts.className) node.className = opts.className;
+    if (opts.text != null) node.textContent = opts.text;
+    if (opts.attrs) {
+      for (const [key, value] of Object.entries(opts.attrs)) {
+        if (value != null && value !== false) node.setAttribute(key, value);
+      }
+    }
+    (children || []).forEach((child) => {
+      if (child) node.appendChild(child);
+    });
+    return node;
+  }
+
+  /** Replace an element's children. */
+  function replaceChildren(parent, nodes) {
+    parent.textContent = '';
+    nodes.forEach((node) => node && parent.appendChild(node));
+  }
+
+  let visibleScreen = null;
+
+  /**
+   * Show exactly one screen (pass an unknown id to show none).
+   *
+   * Called on every snapshot, so it must be a no-op when nothing changed --
+   * otherwise the scroll reset below would yank the host's grading page every
+   * time a player submits something.
+   */
+  function showScreen(id) {
+    if (id === visibleScreen) return;
+    visibleScreen = id;
+    document.querySelectorAll('.screen').forEach((section) => {
+      section.hidden = section.id !== id;
+    });
+    if (window.scrollY > 0) window.scrollTo({ top: 0 });
+  }
+
+  /** @returns {string|null} the id of the visible screen. */
+  function currentScreen() {
+    return visibleScreen;
+  }
+
+  let toastTimer = null;
+  /** Transient message, bottom of the screen. */
+  function toast(message) {
+    const node = $('toast');
+    node.textContent = message;
+    node.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      node.hidden = true;
+    }, 4000);
+  }
+
+  function setText(id, text) {
+    const node = $(id);
+    if (node) node.textContent = text == null ? '' : String(text);
+  }
+
+  function setHidden(id, hidden) {
+    const node = $(id);
+    if (node) node.hidden = Boolean(hidden);
+  }
+
+  // --- countdowns -----------------------------------------------------------
+  /**
+   * Point a countdown element at an absolute deadline (server clock).
+   * Pass null to blank it. The ticker below does the rendering, so nothing here
+   * has to be re-run when a snapshot arrives.
+   */
+  function setDeadline(id, deadlineMs) {
+    const node = $(id);
+    if (!node) return;
+    node.dataset.deadline = deadlineMs ? String(deadlineMs) : '';
+    renderCountdown(node);
+  }
+
+  function renderCountdown(node) {
+    const deadline = Number(node.dataset.deadline || 0);
+    if (!deadline) {
+      node.textContent = '—';
+      node.className = 'countdown';
+      return;
+    }
+    // Quiz.net.now() is the server's clock, so a wrong local clock can't skew
+    // the displayed timer.
+    const remainingMs = deadline - Quiz.net.now();
+    const seconds = Math.max(0, Math.ceil(remainingMs / 1000));
+    node.textContent =
+      seconds >= 60
+        ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+        : `${seconds}s`;
+    node.className =
+      'countdown' + (seconds === 0 ? ' is-done' : seconds <= 5 ? ' is-urgent' : '');
+  }
+
+  /** One interval drives every countdown on the page. */
+  setInterval(() => {
+    document.querySelectorAll('.countdown[data-deadline]').forEach(renderCountdown);
+  }, 200);
+
+  /** Seconds remaining until a deadline, on the server's clock. */
+  function secondsLeft(deadlineMs) {
+    if (!deadlineMs) return 0;
+    return Math.max(0, Math.ceil((deadlineMs - Quiz.net.now()) / 1000));
+  }
+
+  /**
+   * Render a ranked score list into an <ol>. Used by the host scoreboard, the
+   * per-question scoreboard and the final leaderboard, so they always look and
+   * sort the same.
+   *
+   * @param {HTMLElement} target
+   * @param {Array<{id: string, name: string, score: number, rank?: number}>} entries
+   *        already sorted; `rank` is used when present (the server computes it,
+   *        sharing ranks on ties)
+   * @param {string|null} youId highlight this player's row
+   */
+  function renderLeaderboard(target, entries, youId) {
+    if (!entries || entries.length === 0) {
+      replaceChildren(target, [el('li', { className: 'empty', text: 'No players.' })]);
+      return;
+    }
+    replaceChildren(
+      target,
+      entries.map((entry, index) =>
+        el('li', { className: entry.id === youId ? 'is-you' : '' }, [
+          el('span', { className: 'rank', text: `${entry.rank || index + 1}.` }),
+          el('span', { className: 'name', text: entry.name }),
+          el('span', { className: 'score', text: String(entry.score) }),
+        ])
+      )
+    );
+  }
+
+  /**
+   * Sort players highest score first, ties alphabetically -- the same ordering
+   * server/game/scoring.js#rankPlayers produces, for the in-progress
+   * scoreboards the server doesn't pre-rank.
+   */
+  function sortByScore(players) {
+    return (players || [])
+      .slice()
+      .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+  }
+
+  Quiz.ui = {
+    $,
+    el,
+    replaceChildren,
+    renderLeaderboard,
+    sortByScore,
+    showScreen,
+    currentScreen,
+    toast,
+    setText,
+    setHidden,
+    setDeadline,
+    secondsLeft,
+  };
+})((window.Quiz = window.Quiz || {}));

@@ -1,0 +1,3 @@
+# Normalise line endings so the repo stays consistent across Windows/macOS/Linux.
+# Text files are stored with LF in git; Windows checkouts still get CRLF locally.
+* text=auto eol=lf

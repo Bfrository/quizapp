@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#151726">
+<title>Quiz</title>
+<link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+
+<!--
+  ONE page, many "screens". Exactly one <section class="screen"> is visible at a
+  time; which one is decided entirely by the phase in the latest server snapshot
+  (see public/js/host.js and public/js/player.js). Because the visible screen is
+  a pure function of server state, a refresh mid-question lands the player right
+  back where they were.
+-->
+
+<div id="banner-offline" class="banner banner-warn" hidden>Reconnecting…</div>
+<div id="banner-host-gone" class="banner banner-warn" hidden>The host lost connection — hang tight, the game is paused.</div>
+<div id="toast" class="toast" hidden></div>
+
+<main id="app">
+
+  <!-- ==================== landing ==================== -->
+  <section class="screen" id="screen-landing">
+    <h1 class="logo">Quiz</h1>
+    <p class="sub">Live quizzes, made up as you go.</p>
+    <div class="stack">
+      <button class="btn btn-primary btn-lg" id="btn-host">Host a Quiz</button>
+      <button class="btn btn-ghost btn-lg" id="btn-join">Join a Quiz</button>
+    </div>
+  </section>
+
+  <!-- ==================== join: code ==================== -->
+  <section class="screen" id="screen-join-code" hidden>
+    <h2>Join a quiz</h2>
+    <p class="sub">Enter the room code your host is showing.</p>
+    <form class="stack" id="form-join-code">
+      <input class="input input-code" id="input-room-code" type="text"
+             inputmode="latin" autocomplete="off" autocapitalize="characters"
+             spellcheck="false" placeholder="BRAVE PANDA" aria-label="Room code" required>
+      <button class="btn btn-primary btn-lg" type="submit">Continue</button>
+      <button class="btn btn-link" type="button" data-back="screen-landing">Back</button>
+    </form>
+  </section>
+
+  <!-- ==================== join: name ==================== -->
+  <section class="screen" id="screen-join-name" hidden>
+    <h2>What should we call you?</h2>
+    <p class="sub">Room <strong id="join-room-label"></strong></p>
+    <form class="stack" id="form-join-name">
+      <input class="input" id="input-display-name" type="text" maxlength="24"
+             autocomplete="nickname" placeholder="Your name" aria-label="Display name" required>
+      <button class="btn btn-primary btn-lg" type="submit">Join</button>
+      <button class="btn btn-link" type="button" data-back="screen-join-code">Back</button>
+    </form>
+  </section>
+
+  <!-- ==================== HOST: lobby + question builder ==================== -->
+  <section class="screen screen-wide" id="screen-host-lobby" hidden>
+    <div class="host-grid">
+
+      <div class="card" id="card-room-info">
+        <h2 class="card-title">Room code</h2>
+        <p class="room-code" id="host-room-code">— —</p>
+        <img class="qr" id="host-qr" alt="QR code to join this room" hidden>
+        <p class="sub small">Scan to join, or go to<br><code id="host-join-url"></code></p>
+      </div>
+
+      <div class="card">
+        <h2 class="card-title">Players <span class="pill" id="host-player-count">0</span></h2>
+        <ul class="player-list" id="host-player-list">
+          <li class="empty">Nobody yet — share the code above.</li>
+        </ul>
+      </div>
+
+      <div class="card card-builder">
+        <h2 class="card-title" id="builder-title">Create the first question</h2>
+
+        <form id="form-question">
+          <label class="field">
+            <span class="field-label">Question type</span>
+            <select class="input" id="q-type"></select>
+          </label>
+          <p class="sub small" id="q-type-help"></p>
+
+          <label class="field" id="field-prompt">
+            <span class="field-label">Question</span>
+            <textarea class="input" id="q-prompt" rows="2" maxlength="280"
+                      placeholder="Which planet is closest to the sun?"></textarea>
+          </label>
+
+          <!-- single_answer -->
+          <div class="type-fields" data-for-type="single_answer" hidden>
+            <label class="field">
+              <span class="field-label">Correct answer</span>
+              <input class="input" id="q-correct-answer" type="text" maxlength="200"
+                     placeholder="Mercury">
+            </label>
+            <p class="sub small">Players' answers are matched case-insensitively.</p>
+          </div>
+
+          <!-- multi_select -->
+          <div class="type-fields" data-for-type="multi_select" hidden>
+            <span class="field-label">Options — tick every correct one</span>
+            <div id="q-options"></div>
+            <button class="btn btn-ghost btn-sm" type="button" id="btn-add-option">+ Add option</button>
+          </div>
+
+          <!-- drawing -->
+          <div class="type-fields" data-for-type="drawing" hidden>
+            <p class="sub small">
+              Every player gets a secret word to draw. When drawing time is up the
+              drawings are shuffled and each player guesses someone else's — then
+              you mark the guesses right or wrong yourself.
+            </p>
+            <label class="field">
+              <span class="field-label">Guessing time (seconds)</span>
+              <input class="input input-num" id="q-guess-time" type="number" min="5" max="600" value="45">
+            </label>
+          </div>
+
+          <label class="field">
+            <span class="field-label" id="q-time-label">Answer time (seconds)</span>
+            <input class="input input-num" id="q-time" type="number" min="5" max="600" value="30">
+          </label>
+
+          <p class="errors" id="q-errors" hidden></p>
+          <button class="btn btn-primary btn-lg" type="submit" id="btn-ask">Ask this question</button>
+        </form>
+
+        <button class="btn btn-link" type="button" id="btn-end-quiz-lobby" hidden>
+          End quiz &amp; show final scores
+        </button>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ==================== HOST: question in progress ==================== -->
+  <section class="screen screen-wide" id="screen-host-live" hidden>
+    <div class="card">
+      <div class="row row-between">
+        <span class="pill" id="live-qnum">Question 1</span>
+        <span class="countdown" id="live-countdown" data-deadline="">—</span>
+      </div>
+      <h2 class="question-text" id="live-prompt"></h2>
+      <p class="sub" id="live-subtitle"></p>
+      <p class="answer-key" id="live-answer-key"></p>
+    </div>
+
+    <div class="card">
+      <h2 class="card-title">
+        <span id="live-status-title">Answers</span>
+        <span class="pill" id="live-status-count">0 / 0</span>
+      </h2>
+      <ul class="player-list" id="live-status-list"></ul>
+    </div>
+
+    <button class="btn btn-primary btn-lg" id="btn-lock">Close answers now</button>
+  </section>
+
+  <!-- ==================== HOST: manual review of drawing guesses ==================== -->
+  <section class="screen screen-wide" id="screen-host-review" hidden>
+    <div class="card">
+      <h2 class="card-title">Grade the guesses <span class="pill" id="review-remaining"></span></h2>
+      <p class="sub">
+        Each card shows a drawing, the word it was meant to be, and what the guesser said.
+        Mark each one right or wrong — this is the only scoring for drawing questions.
+      </p>
+    </div>
+    <div id="review-list" class="review-list"></div>
+    <button class="btn btn-primary btn-lg" id="btn-reveal">Show results to players</button>
+  </section>
+
+  <!-- ==================== HOST: results between questions ==================== -->
+  <section class="screen screen-wide" id="screen-host-results" hidden>
+    <div class="card">
+      <h2 class="card-title">Question <span id="results-qnum"></span> results</h2>
+      <p class="question-text" id="results-prompt"></p>
+      <p class="answer-key" id="results-answer-key"></p>
+    </div>
+    <div class="card">
+      <h2 class="card-title">Scoreboard</h2>
+      <ol class="leaderboard" id="results-scoreboard"></ol>
+    </div>
+    <div class="stack">
+      <button class="btn btn-primary btn-lg" id="btn-next">Next question</button>
+      <button class="btn btn-ghost" id="btn-end-quiz">End quiz &amp; show final scores</button>
+    </div>
+  </section>
+
+  <!-- ==================== PLAYER: waiting ==================== -->
+  <section class="screen" id="screen-player-lobby" hidden>
+    <div class="card center">
+      <p class="sub">You're in as</p>
+      <h2 class="big" id="player-name"></h2>
+      <p class="pill" id="player-score">0 points</p>
+      <p class="sub waiting" id="player-waiting-text">Waiting for the host to start…</p>
+    </div>
+    <div class="card">
+      <h2 class="card-title">In the room <span class="pill" id="player-count">0</span></h2>
+      <ul class="player-list" id="player-list"></ul>
+    </div>
+  </section>
+
+  <!-- ==================== PLAYER: answering ==================== -->
+  <section class="screen" id="screen-player-question" hidden>
+    <div class="row row-between">
+      <span class="pill" id="pq-num">Question 1</span>
+      <span class="countdown" id="pq-countdown" data-deadline="">—</span>
+    </div>
+    <h2 class="question-text" id="pq-prompt"></h2>
+
+    <!-- The answer area is rebuilt only when the question changes, so typing and
+         half-finished drawings are never wiped by an incoming snapshot. -->
+    <div id="pq-answer-area"></div>
+
+    <p class="submitted-note" id="pq-submitted" hidden>Answer submitted — you can still change it.</p>
+  </section>
+
+  <!-- ==================== PLAYER: guessing someone's drawing ==================== -->
+  <section class="screen" id="screen-player-guess" hidden>
+    <div class="row row-between">
+      <span class="pill">Guess the drawing</span>
+      <span class="countdown" id="pg-countdown" data-deadline="">—</span>
+    </div>
+    <div class="card center">
+      <img class="drawing" id="pg-image" alt="Another player's drawing">
+      <p class="sub" id="pg-empty" hidden>Nothing to guess this round — sit tight.</p>
+    </div>
+    <form class="stack" id="form-guess">
+      <input class="input" id="input-guess" type="text" maxlength="200"
+             placeholder="What is it?" aria-label="Your guess" autocomplete="off">
+      <button class="btn btn-primary btn-lg" type="submit">Submit guess</button>
+    </form>
+    <p class="submitted-note" id="pg-submitted" hidden>Guess submitted — you can still change it.</p>
+  </section>
+
+  <!-- ==================== PLAYER: per-question result ==================== -->
+  <section class="screen" id="screen-player-results" hidden>
+    <div class="card center" id="pr-verdict-card">
+      <p class="verdict" id="pr-verdict"></p>
+      <p class="points" id="pr-points"></p>
+    </div>
+    <div class="card" id="pr-detail"></div>
+    <div class="card center">
+      <p class="sub">Your score</p>
+      <h2 class="big" id="pr-score">0</h2>
+    </div>
+    <div class="card">
+      <h2 class="card-title">Scoreboard</h2>
+      <ol class="leaderboard" id="pr-scoreboard"></ol>
+    </div>
+    <p class="sub waiting">Waiting for the host…</p>
+  </section>
+
+  <!-- ==================== final leaderboard (host + players) ==================== -->
+  <section class="screen" id="screen-final" hidden>
+    <h1 class="logo">Final scores</h1>
+    <ol class="leaderboard leaderboard-final" id="final-leaderboard"></ol>
+    <button class="btn btn-ghost btn-lg" id="btn-restart">Back to start</button>
+  </section>
+
+</main>
+
+<!--
+  Load order matters: shared/ modules attach themselves to window.Quiz and the
+  client modules below depend on them. These are the exact same files the server
+  requires, served over HTTP — one definition of every event name and every
+  validation rule.
+-->
+<script src="/socket.io/socket.io.js"></script>
+<script src="/shared/text.js"></script>
+<script src="/shared/events.js"></script>
+<script src="/shared/gamePhases.js"></script>
+<script src="/shared/questionTypes.js"></script>
+<script src="/js/identity.js"></script>
+<script src="/js/ui.js"></script>
+<script src="/js/net.js"></script>
+<script src="/js/drawing.js"></script>
+<script src="/js/host.js"></script>
+<script src="/js/player.js"></script>
+<script src="/js/app.js"></script>
+</body>
+</html>
