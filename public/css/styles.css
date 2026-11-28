@@ -131,6 +131,7 @@ code { background: var(--bg-card-2); padding: .1rem .35rem; border-radius: 6px; 
 .input:focus { outline: 2px solid var(--accent-2); outline-offset: 1px; }
 .input-code { text-align: center; font-size: 1.4rem; letter-spacing: .08em; text-transform: uppercase; }
 .input-num { max-width: 8rem; }
+.input-number-answer { flex: 1; min-width: 0; font-size: 1.3rem; text-align: center; }
 textarea.input { resize: vertical; }
 
 .field { display: block; margin-bottom: .85rem; }
@@ -143,6 +144,7 @@ textarea.input { resize: vertical; }
   margin-bottom: .3rem;
 }
 .errors { color: var(--bad); font-size: .9rem; margin: 0 0 .75rem; }
+.sub.is-bad { color: var(--bad); }
 
 .option-row { display: flex; gap: .5rem; align-items: center; margin-bottom: .5rem; }
 .option-row .input { flex: 1; }

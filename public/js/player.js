@@ -146,6 +146,8 @@
       buildTextAnswer(area, question, snapshot.yourAnswer);
     } else if (question.answerKind === 'options') {
       buildOptionsAnswer(area, question, snapshot.yourAnswer);
+    } else if (question.answerKind === 'number') {
+      buildNumberAnswer(area, question, snapshot.yourAnswer);
     } else if (question.answerKind === 'canvas') {
       buildCanvasAnswer(area, question);
     } else {
@@ -177,6 +179,62 @@
       Quiz.net.emit(EVENTS.PLAYER_SUBMIT_ANSWER, {
         questionId: question.id,
         value: input.value,
+      });
+    });
+    area.appendChild(form);
+  }
+
+  /**
+   * Number questions. `inputmode="decimal"` brings up the numeric keypad on
+   * phones; that keypad has no minus key on iPhones, so a ± button flips the
+   * sign. (Deliberately not <input type="number">: it rejects "2,5" in many
+   * locales and accepts things like "1e5".) The text is checked with the same
+   * parser the server grades with, so a typo is caught here, not marked wrong.
+   */
+  function buildNumberAnswer(area, question, existing) {
+    const input = el('input', {
+      className: 'input input-number-answer',
+      attrs: {
+        type: 'text',
+        inputmode: 'decimal',
+        maxlength: '40',
+        placeholder: 'Your number',
+        'aria-label': 'Your number',
+        autocomplete: 'off',
+        value: existing || '',
+      },
+    });
+    const signButton = el('button', {
+      className: 'btn btn-ghost',
+      text: '±',
+      attrs: { type: 'button', 'aria-label': 'Make negative / positive' },
+    });
+    signButton.addEventListener('click', () => {
+      const value = input.value.trim();
+      input.value = value.startsWith('-') ? value.slice(1) : '-' + value;
+      input.focus();
+    });
+    const hint = el('p', { className: 'sub small is-bad', text: 'Enter a number, like 42 or 2,5.' });
+    hint.hidden = true;
+
+    const form = el('form', { className: 'stack' }, [
+      el('div', { className: 'row' }, [input, signButton]),
+      hint,
+      el('button', { className: 'btn btn-primary btn-lg', text: 'Submit answer', attrs: { type: 'submit' } }),
+    ]);
+    input.addEventListener('input', () => {
+      hint.hidden = true;
+    });
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (!input.value.trim()) return;
+      if (Quiz.TEXT.parseNumber(input.value) === null) {
+        hint.hidden = false;
+        return;
+      }
+      Quiz.net.emit(EVENTS.PLAYER_SUBMIT_ANSWER, {
+        questionId: question.id,
+        value: input.value.trim(),
       });
     });
     area.appendChild(form);

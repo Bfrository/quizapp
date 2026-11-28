@@ -100,6 +100,12 @@ simulating a crowd on one machine.
 5. **Options:** pick *Options*, fill in 3–4 options, tick **two** of them as correct.
    Players now get multi-select with a confirm button (tick exactly one option instead
    and it becomes single-choice, submitting on tap).
+
+   **Number:** pick *Number (exact or range)* and type `70-90` as the correct answer
+   (the field echoes "any number from 70 to 90"). Answer `70`, `85` and `90,5` from the
+   players: the first two are correct (ends are included), the last is not. One number
+   (`42`) means exactly that number. Ranges can also be written `70 - 90`, `70 to 90`
+   or `70 til 90`; decimals take a dot or a comma.
 6. **Drawing:** pick *Drawing + guess*, set drawing time 40s and guessing time 30s.
    Each player gets a *different* secret word and a canvas. Draw with the mouse (or a
    finger on a phone) and press **Send drawing** — or just keep drawing, it auto-sends

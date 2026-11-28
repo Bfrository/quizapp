@@ -14,9 +14,22 @@
  */
 
 const { QUESTION_TYPES } = require('../../shared/questionTypes');
-const { normalizeAnswer } = require('../../shared/text');
+const { normalizeAnswer, parseNumber, formatNumberRange } = require('../../shared/text');
 
 const GRADERS = {
+  /**
+   * A number, correct if it falls inside the host's inclusive range
+   * [min, max] (a single number is a range with min === max). "80", " 80 ",
+   * "80,0" and "80.0" are all the same answer; anything that isn't a number
+   * is simply wrong.
+   */
+  [QUESTION_TYPES.NUMBER](question, value) {
+    const n = parseNumber(value);
+    if (n === null) return false;
+    if (!Number.isFinite(question.min) || !Number.isFinite(question.max)) return false;
+    return n >= question.min && n <= question.max;
+  },
+
   /**
    * Free text, matched case-insensitively (and whitespace-insensitively) against
    * the host's answer plus any configured alternate spellings.
@@ -84,6 +97,16 @@ function describeCorrectAnswer(question) {
         .filter((o) => o.correct)
         .map((o) => o.text)
         .join(', ');
+    case QUESTION_TYPES.NUMBER:
+      // "70–90" for a range, "42" for a single number; decimals written the
+      // way the host wrote them ("2,5" stays "2,5").
+      return Number.isFinite(question.min) && Number.isFinite(question.max)
+        ? formatNumberRange(
+            question.min,
+            question.max,
+            /\d,\d/.test(question.correctAnswer || '')
+          )
+        : question.correctAnswer || '';
     default:
       return '';
   }

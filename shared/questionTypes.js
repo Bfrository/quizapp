@@ -26,11 +26,12 @@
     root.Quiz.listQuestionTypes = exported.listQuestionTypes;
   }
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (TEXT) {
-  const { LIMITS, cleanText } = TEXT;
+  const { LIMITS, cleanText, parseNumberOrRange } = TEXT;
 
   const QUESTION_TYPES = {
     SINGLE_ANSWER: 'single_answer',
     MULTI_SELECT: 'multi_select',
+    NUMBER: 'number',
     DRAWING: 'drawing',
   };
 
@@ -115,6 +116,40 @@
             // player UI must allow multiple selections.
             allowMultiple: correctCount > 1,
           },
+        };
+      },
+    },
+
+    [QUESTION_TYPES.NUMBER]: {
+      id: QUESTION_TYPES.NUMBER,
+      label: 'Number (exact or range)',
+      description:
+        'Players type a number. The correct answer is one number (42) or a range (70-90): every number from the lowest to the highest counts, both ends included.',
+      autoGraded: true,
+      hasGuessPhase: false,
+      answerKind: 'number',
+      supportsSteal: true,
+      validateDraft(draft) {
+        const errors = [];
+        const correctAnswer = cleanText(draft.correctAnswer, LIMITS.ANSWER_MAX);
+        const range = parseNumberOrRange(correctAnswer);
+        if (!correctAnswer) {
+          errors.push('Enter the correct number or range.');
+        } else if (!range) {
+          errors.push('Write one number (like 42) or a range (like 70-90).');
+        }
+        return {
+          errors,
+          data: range
+            ? {
+                // min/max are what grading uses (server/game/grading.js); the
+                // host's own text is kept to match their decimal style when
+                // the answer is revealed.
+                correctAnswer,
+                min: range.min,
+                max: range.max,
+              }
+            : { correctAnswer },
         };
       },
     },

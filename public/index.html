@@ -102,6 +102,19 @@
             <p class="sub small">Players' answers are matched case-insensitively.</p>
           </div>
 
+          <!-- number: one number or an inclusive range -->
+          <div class="type-fields" data-for-type="number" hidden>
+            <label class="field">
+              <span class="field-label">Correct number or range</span>
+              <input class="input" id="q-number-answer" type="text" maxlength="200"
+                     inputmode="text" autocomplete="off" placeholder="70-90">
+            </label>
+            <p class="sub small" id="q-number-preview">
+              One number (42) or a range (70-90). In a range every number from the
+              lowest to the highest is correct, both ends included. Decimals: 2.5 or 2,5.
+            </p>
+          </div>
+
           <!-- multi_select -->
           <div class="type-fields" data-for-type="multi_select" hidden>
             <span class="field-label">Options — tick every correct one</span>

@@ -40,6 +40,7 @@
     onTypeChange();
 
     $('btn-add-option').addEventListener('click', () => addOptionRow());
+    $('q-number-answer').addEventListener('input', updateNumberPreview);
 
     $('form-question').addEventListener('submit', (event) => {
       event.preventDefault();
@@ -146,11 +147,43 @@
         text: row.querySelector('.option-text').value,
         correct: row.querySelector('.option-correct-box').checked,
       }));
+    } else if (type === TYPES.NUMBER) {
+      draft.correctAnswer = $('q-number-answer').value;
     } else if (type === TYPES.DRAWING) {
       draft.guessTimeLimitSeconds = Number($('q-guess-time').value);
     }
 
     return draft;
+  }
+
+  const NUMBER_HELP =
+    'One number (42) or a range (70-90). In a range every number from the lowest ' +
+    'to the highest is correct, both ends included. Decimals: 2.5 or 2,5.';
+
+  /**
+   * Echo back how the number field will be read ("Correct: any number from
+   * 70 to 90"), so the host can see a typo before asking the question. Uses
+   * the same parser the server grades with.
+   */
+  function updateNumberPreview() {
+    const text = $('q-number-answer').value;
+    const preview = $('q-number-preview');
+    if (!text.trim()) {
+      preview.textContent = NUMBER_HELP;
+      preview.classList.remove('is-bad');
+      return;
+    }
+    const range = Quiz.TEXT.parseNumberOrRange(text);
+    if (!range) {
+      preview.textContent = "Can't read that — write one number (42) or a range (70-90).";
+      preview.classList.add('is-bad');
+      return;
+    }
+    preview.classList.remove('is-bad');
+    preview.textContent =
+      range.min === range.max
+        ? `Correct: exactly ${range.min}.`
+        : `Correct: any number from ${range.min} to ${range.max} (both included).`;
   }
 
   function askQuestion() {
@@ -180,6 +213,8 @@
   function resetBuilder() {
     $('q-prompt').value = '';
     $('q-correct-answer').value = '';
+    $('q-number-answer').value = '';
+    updateNumberPreview();
     $('q-options').textContent = '';
     addOptionRow();
     addOptionRow();
