@@ -78,6 +78,9 @@
       node.hidden = node.dataset.forType !== type;
     });
 
+    // Steal needs a "first correct answer", which only auto-graded types have.
+    $('field-steal').hidden = !def.supportsSteal;
+
     // Drawing questions get their word from the word list, so the free-text
     // prompt becomes an optional extra instruction.
     const isDrawing = type === TYPES.DRAWING;
@@ -117,6 +120,8 @@
       type,
       prompt: $('q-prompt').value,
       timeLimitSeconds: Number($('q-time').value),
+      // The server ignores this for types that don't support stealing.
+      stealEnabled: $('q-steal').checked,
     };
 
     if (type === TYPES.SINGLE_ANSWER) {
@@ -185,6 +190,10 @@
       case PHASES.HOST_REVIEW:
         renderReview(snapshot);
         ui.showScreen('screen-host-review');
+        break;
+      case PHASES.STEAL:
+        renderSteal(snapshot);
+        ui.showScreen('screen-host-steal');
         break;
       case PHASES.QUESTION_RESULTS:
         renderResults(snapshot);
@@ -433,7 +442,18 @@
         ? `Correct answer: ${question.correctAnswerText}`
         : ''
     );
+    const stealText = ui.describeSteal(snapshot.steal, null);
+    ui.setText('results-steal', stealText);
+    ui.setHidden('results-steal', !stealText);
     ui.renderLeaderboard($('results-scoreboard'), ui.sortByScore(snapshot.players), null);
+  }
+
+  /** The winner is picking a steal target; the host just watches the clock. */
+  function renderSteal(snapshot) {
+    const steal = snapshot.steal || {};
+    ui.setDeadline('host-steal-countdown', steal.endsAt);
+    ui.setText('host-steal-text', ui.describeSteal(snapshot.steal, null));
+    ui.renderLeaderboard($('host-steal-scoreboard'), ui.sortByScore(snapshot.players), null);
   }
 
   /** Reset per-room caches so a new room re-renders from scratch. */

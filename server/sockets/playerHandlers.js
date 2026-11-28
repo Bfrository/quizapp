@@ -39,7 +39,7 @@ function requirePlayerRoom(socket) {
   return room;
 }
 
-/** Shared wrapper for the three submit events. */
+/** Shared wrapper for every in-game player action (submits, steal choice). */
 function playerAction(socket, ack, mutate) {
   const room = requirePlayerRoom(socket);
   if (!room) return reply(ack, { ok: false, error: { code: 'no_room' } });
@@ -154,6 +154,20 @@ function register(io, socket) {
       gameState.submitGuess(room, playerId, {
         questionId: payload.questionId,
         guess: payload.guess,
+      })
+    )
+  );
+
+  /**
+   * PLAYER_STEAL_CHOICE { questionId, targetId }  -- targetId null => skip.
+   * gameState verifies the sender is the question's winner, the phase, the
+   * deadline and the target; this handler only passes the identity through.
+   */
+  socket.on(EVENTS.PLAYER_STEAL_CHOICE, (payload = {}, ack) =>
+    playerAction(socket, ack, (room, playerId) =>
+      gameState.submitStealChoice(room, playerId, {
+        questionId: payload && payload.questionId,
+        targetId: payload && payload.targetId != null ? String(payload.targetId) : null,
       })
     )
   );

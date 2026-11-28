@@ -41,6 +41,7 @@ const { LIMITS, cleanText, normalizeRoomCode } = require('../../shared/text');
 const { generateRoomCode } = require('../game/roomCodes');
 const { gradeAnswer } = require('../game/grading');
 const scoring = require('../game/scoring');
+const stealRules = require('../game/steal');
 const { assignWords, assignGuesses } = require('../game/drawingRounds');
 
 /**
@@ -115,6 +116,20 @@ function recomputeScores(room) {
     for (const [guesserId, guess] of Object.entries(question.guesses)) {
       const player = room.players[guesserId];
       if (player) player.score += guess.pointsAwarded || 0;
+    }
+    // A steal is a transfer recorded on its question, replayed in question
+    // order so it applies to the scores as they stood at that moment. The
+    // recorded amount was already clamped when the steal happened; clamping
+    // again here just guarantees no score can ever go negative.
+    const steal = question.steal;
+    if (steal && steal.outcome === 'stole') {
+      const winner = room.players[steal.winnerId];
+      const target = room.players[steal.targetId];
+      if (winner && target) {
+        const taken = scoring.clampSteal(steal.amount, target.score);
+        target.score -= taken;
+        winner.score += taken;
+      }
     }
   }
 }
@@ -217,6 +232,16 @@ function setPlayerConnected(room, playerId, connected) {
   if (!player) return room;
   player.connected = Boolean(connected);
   player.lastSeenAt = Date.now();
+
+  // The steal winner leaving forfeits the steal, so the game isn't stuck
+  // waiting out the timer for someone who isn't there.
+  if (!player.connected && room.phase === PHASES.STEAL) {
+    const question = roomModel.currentQuestion(room);
+    if (question && question.steal && question.steal.winnerId === playerId) {
+      resolveSteal(room, question, { outcome: 'disconnected' });
+      return room;
+    }
+  }
   return changed(room);
 }
 
@@ -377,6 +402,127 @@ function lockQuestion(room, { auto = false } = {}) {
     });
   }
   recomputeScores(room);
+
+  const stealStarted = maybeStartSteal(room, question);
+  if (stealStarted) return stealStarted;
+  return finishQuestion(room, question);
+}
+
+// ---------------------------------------------------------------------------
+// steal phase
+// ---------------------------------------------------------------------------
+
+/**
+ * Enter the STEAL phase if this question allows it, someone answered correctly
+ * first, that player is still here, and there is at least one valid target.
+ * Otherwise do nothing (the caller goes straight to results).
+ *
+ * @returns {{ok: true, phase: string}|null}
+ */
+function maybeStartSteal(room, question) {
+  if (!stealRules.isStealEnabled(question)) return null;
+
+  const winnerId = stealRules.findWinnerId(room, question);
+  if (!winnerId) return null;
+  // A winner who already left can't choose; same outcome as "no steal".
+  if (!room.players[winnerId].connected) return null;
+  if (stealRules.eligibleTargets(room, winnerId).length === 0) return null;
+
+  const endsAt = Date.now() + config.STEAL_TIME_LIMIT_SECONDS * 1000;
+  question.steal = {
+    winnerId,
+    endsAt,
+    status: 'choosing',
+    outcome: null,
+    targetId: null,
+    amount: 0,
+    resolvedAt: null,
+  };
+  room.phase = PHASES.STEAL;
+
+  // Same latency grace as every other deadline: a choice the winner made with
+  // time still showing on their screen is honoured.
+  scheduleRoomTimer(room.code, endsAt + config.ANSWER_GRACE_MS, () => {
+    const fresh = store.get(room.code);
+    if (!fresh || fresh.phase !== PHASES.STEAL) return;
+    const current = roomModel.currentQuestion(fresh);
+    if (current && current.id === question.id) {
+      resolveSteal(fresh, current, { outcome: 'timeout' });
+    }
+  });
+
+  changed(room);
+  return { ok: true, phase: room.phase };
+}
+
+/**
+ * The winner's choice. `targetId` null/empty means "don't steal".
+ * Every check here is server-side; the client's target list is only a hint.
+ */
+function submitStealChoice(room, playerId, { questionId, targetId }) {
+  if (room.phase !== PHASES.STEAL) {
+    return fail('bad_phase', 'There is nothing to steal right now.');
+  }
+  const question = roomModel.currentQuestion(room);
+  if (!question || question.id !== questionId) {
+    return fail('stale_question', 'That steal is no longer open.');
+  }
+  const steal = question.steal;
+  if (!stealRules.isStealEnabled(question) || !steal) {
+    return fail('steal_disabled', 'Stealing is not enabled for this question.');
+  }
+  if (steal.status !== 'choosing') {
+    return fail('steal_done', 'The steal has already been decided.');
+  }
+  if (steal.winnerId !== playerId) {
+    return fail('not_winner', 'Only the winner of this question can steal.');
+  }
+  if (!withinDeadline(steal.endsAt)) {
+    return fail('too_late', "Time's up -- no steal this round.");
+  }
+
+  if (targetId == null || targetId === '') {
+    return resolveSteal(room, question, { outcome: 'skipped' });
+  }
+
+  const valid = stealRules
+    .eligibleTargets(room, playerId)
+    .some((p) => p.id === String(targetId));
+  if (!valid) {
+    return fail('bad_target', "You can't steal from that player.");
+  }
+  return resolveSteal(room, question, { outcome: 'stole', targetId: String(targetId) });
+}
+
+/**
+ * Settle the steal exactly once and move on to results. Every exit from the
+ * STEAL phase goes through here, and the `status` check makes it idempotent:
+ * a choice racing the timeout (or a disconnect) can only ever apply once.
+ */
+function resolveSteal(room, question, { outcome, targetId = null }) {
+  const steal = question.steal;
+  if (!steal || steal.status !== 'choosing') {
+    return fail('steal_done', 'The steal has already been decided.');
+  }
+  clearRoomTimer(room.code);
+
+  steal.status = 'resolved';
+  steal.outcome = outcome;
+  steal.resolvedAt = Date.now();
+  steal.targetId = outcome === 'stole' ? targetId : null;
+  steal.amount = 0;
+
+  if (outcome === 'stole') {
+    const target = room.players[targetId];
+    // Clamp against the target's score right now: never take more than they
+    // have, and the winner only gains what was actually taken.
+    steal.amount = scoring.clampSteal(
+      scoring.stealAmountFor(question),
+      target ? target.score : 0
+    );
+  }
+
+  recomputeScores(room);
   return finishQuestion(room, question);
 }
 
@@ -461,6 +607,17 @@ function nextQuestion(room) {
 function endQuiz(room) {
   if (room.phase === PHASES.FINISHED) return { ok: true, phase: room.phase };
   clearRoomTimer(room.code);
+  // Ending mid-steal: the steal simply doesn't happen.
+  const question = roomModel.currentQuestion(room);
+  if (room.phase === PHASES.STEAL && question && question.steal) {
+    if (question.steal.status === 'choosing') {
+      Object.assign(question.steal, {
+        status: 'resolved',
+        outcome: 'cancelled',
+        resolvedAt: Date.now(),
+      });
+    }
+  }
   recomputeScores(room);
   room.phase = PHASES.FINISHED;
   changed(room);
@@ -496,9 +653,13 @@ function submitAnswer(room, playerId, { questionId, value }) {
   }
   if (!room.players[playerId]) return fail('not_in_room', 'You are not in this room.');
 
+  // `submittedAt` (server clock) + `seq` (server arrival order) decide who
+  // locked in first for the steal feature -- never anything from the client.
+  question.answerSeq = (question.answerSeq || 0) + 1;
   question.answers[playerId] = {
     value: sanitizeAnswerValue(question, value),
     submittedAt: Date.now(),
+    seq: question.answerSeq,
     correct: null, // graded when the question locks
     pointsAwarded: 0,
   };
@@ -627,6 +788,7 @@ module.exports = {
   submitAnswer,
   submitDrawing,
   submitGuess,
+  submitStealChoice,
   // housekeeping
   closeRoom,
   startJanitor,

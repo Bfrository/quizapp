@@ -13,6 +13,14 @@
  *     |  timer expires OR host locks
  *     |
  *     +-- auto-graded types --> QUESTION_RESULTS
+ *     |       |
+ *     |       +-- if the question has `stealEnabled`, someone answered
+ *     |           correctly and there is a valid target:
+ *     |           STEAL ........ the FIRST correct player may take points
+ *     |             |            from another player (or skip)
+ *     |             |  choice made / 10 s timeout / winner disconnects
+ *     |             v
+ *     |           QUESTION_RESULTS
  *     |
  *     +-- drawing type -------> DRAWING_GUESSING ... players guess someone
  *                                 |  timer expires OR host locks   else's drawing
@@ -41,6 +49,7 @@
     QUESTION_ACTIVE: 'question_active',
     DRAWING_GUESSING: 'drawing_guessing',
     HOST_REVIEW: 'host_review',
+    STEAL: 'steal',
     QUESTION_RESULTS: 'question_results',
     FINISHED: 'finished',
   };

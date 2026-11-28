@@ -28,6 +28,8 @@
   let guessKey = null; // question id the guess screen was built for
   let canvas = null; // active drawing controller, if any
   let autoSubmitTimer = null;
+  let stealKey = null; // question id + target ids the steal buttons were built for
+  let stealSentFor = null; // question id a steal choice was already sent for
 
   // ==========================================================================
   // one-time wiring
@@ -37,6 +39,7 @@
       event.preventDefault();
       submitGuess();
     });
+    $('ps-skip').addEventListener('click', () => sendStealChoice(null));
   }
 
   // ==========================================================================
@@ -61,6 +64,11 @@
         break;
       case PHASES.HOST_REVIEW:
         renderWaiting(snapshot, 'The host is marking the guesses…');
+        break;
+      case PHASES.STEAL:
+        // Only the winner gets `stealChoice`; everyone else waits on them.
+        if (snapshot.stealChoice) renderStealChoice(snapshot);
+        else renderWaiting(snapshot, ui.describeSteal(snapshot.steal, snapshot.you.id));
         break;
       case PHASES.QUESTION_RESULTS:
         renderResults(snapshot);
@@ -308,11 +316,80 @@
     Quiz.net.emit(EVENTS.PLAYER_SUBMIT_GUESS, { questionId: guessKey, guess: value });
   }
 
+  /**
+   * The winner's steal screen. Buttons are rebuilt only when the set of
+   * targets changes (e.g. someone disconnects), and once a choice is sent
+   * everything is disabled -- the choice is final.
+   */
+  function renderStealChoice(snapshot) {
+    clearCanvas();
+    const choice = snapshot.stealChoice;
+    const sent = stealSentFor === choice.questionId;
+
+    ui.setDeadline('ps-countdown', choice.endsAt);
+    ui.setText(
+      'ps-help',
+      `Take up to ${choice.amount} points from another player — or let them keep it. ` +
+        'Your choice is final.'
+    );
+
+    const key = choice.questionId + '|' + choice.targets.map((t) => t.id).join(',');
+    if (stealKey !== key) {
+      stealKey = key;
+      ui.replaceChildren(
+        $('ps-targets'),
+        choice.targets.map((target) => {
+          const button = el('button', {
+            className: 'btn btn-lg',
+            attrs: { type: 'button', 'data-target': target.id },
+          }, [
+            el('span', { className: 'name', text: `Steal from ${target.name}` }),
+            el('span', { className: 'meta', text: ` (${target.score} pts)` }),
+          ]);
+          button.addEventListener('click', () => sendStealChoice(target.id));
+          return button;
+        })
+      );
+    }
+
+    $('ps-targets').querySelectorAll('.btn').forEach((button) => {
+      button.disabled = sent;
+    });
+    $('ps-skip').disabled = sent;
+    ui.setHidden('ps-sent', !sent);
+    ui.showScreen('screen-player-steal');
+  }
+
+  function sendStealChoice(targetId) {
+    const questionId = stealKey ? stealKey.split('|')[0] : null;
+    if (!questionId || stealSentFor === questionId) return;
+    stealSentFor = questionId;
+    $('ps-targets').querySelectorAll('.btn').forEach((button) => {
+      button.disabled = true;
+    });
+    $('ps-skip').disabled = true;
+    ui.setHidden('ps-sent', false);
+
+    Quiz.net.emit(EVENTS.PLAYER_STEAL_CHOICE, { questionId, targetId }, (response) => {
+      // Rejected (e.g. that target just left): let the winner pick again. The
+      // server's error toast explains why.
+      if (response && !response.ok && response.error && response.error.code === 'bad_target') {
+        stealSentFor = null;
+        stealKey = null;
+      }
+    });
+  }
+
   function renderResults(snapshot) {
     clearCanvas();
     // Force a fresh answer area for the next question.
     answerKey = null;
     guessKey = null;
+    stealKey = null;
+
+    const stealText = ui.describeSteal(snapshot.steal, snapshot.you.id);
+    ui.setText('pr-steal', stealText);
+    ui.setHidden('pr-steal-card', !stealText);
 
     const result = snapshot.result;
     if (!result) {
@@ -430,6 +507,8 @@
   function reset() {
     answerKey = null;
     guessKey = null;
+    stealKey = null;
+    stealSentFor = null;
     clearCanvas();
   }
 

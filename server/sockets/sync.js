@@ -22,6 +22,7 @@ const { QUESTION_TYPES, QUESTION_TYPE_DEFS } = require('../../shared/questionTyp
 const EVENTS = require('../../shared/events');
 const roomModel = require('../state/room');
 const scoring = require('../game/scoring');
+const stealRules = require('../game/steal');
 const { describeCorrectAnswer } = require('../game/grading');
 const { formatRoomCode } = require('../game/roomCodes');
 
@@ -54,6 +55,28 @@ function baseSnapshot(room) {
     questionNumber: room.currentQuestionIndex + 1,
     totalQuestions: room.questions.length,
     ranking: room.phase === PHASES.FINISHED ? scoring.rankPlayers(publicPlayers(room)) : null,
+    steal: null,
+  };
+}
+
+/**
+ * Public summary of the current question's steal, identical for everyone:
+ * who is choosing and, once decided, what happened. Only exists from the
+ * STEAL phase onwards (gameState creates `question.steal` there).
+ */
+function stealSummary(room, question) {
+  const steal = question && question.steal;
+  if (!steal) return null;
+  if (room.phase !== PHASES.STEAL && room.phase !== PHASES.QUESTION_RESULTS) return null;
+  return {
+    winnerId: steal.winnerId,
+    winnerName: nameOf(room, steal.winnerId),
+    status: steal.status,
+    endsAt: steal.endsAt,
+    outcome: steal.outcome,
+    targetId: steal.targetId,
+    targetName: steal.targetId ? nameOf(room, steal.targetId) : null,
+    amount: steal.amount,
   };
 }
 
@@ -106,7 +129,9 @@ function hostSnapshot(room) {
     correctAnswerText: describeCorrectAnswer(question),
     autoGraded: Boolean(def.autoGraded),
     answerKind: def.answerKind,
+    stealEnabled: stealRules.isStealEnabled(question),
   };
+  snapshot.steal = stealSummary(room, question);
 
   const players = roomModel.playerList(room);
   const live = {};
@@ -159,6 +184,7 @@ function hostSnapshot(room) {
         connected: p.connected,
         hasAnswer: Boolean(answer),
         // Only reveal what people actually wrote once the question is closed.
+        // (Still hidden during STEAL: the results reveal comes after it.)
         answerText:
           answer && room.phase === PHASES.QUESTION_RESULTS
             ? describeAnswerValue(question, answer.value)
@@ -236,6 +262,29 @@ function playerSnapshot(room, playerId) {
       guessEndsAt: question.guessEndsAt,
       yourGuess: myGuess ? myGuess.guess : '',
       hasDrawingToGuess: Boolean(drawing),
+    };
+  }
+
+  // --- steal: everyone sees who is choosing / what happened; only the winner
+  // gets the target list (computed live, so a target who disconnects drops off)
+  snapshot.steal = stealSummary(room, question);
+  snapshot.stealChoice = null;
+  const steal = question.steal;
+  if (
+    room.phase === PHASES.STEAL &&
+    steal &&
+    steal.status === 'choosing' &&
+    steal.winnerId === playerId
+  ) {
+    snapshot.stealChoice = {
+      questionId: question.id,
+      endsAt: steal.endsAt,
+      amount: scoring.stealAmountFor(question),
+      targets: stealRules.eligibleTargets(room, playerId).map((p) => ({
+        id: p.id,
+        name: p.name,
+        score: p.score,
+      })),
     };
   }
 

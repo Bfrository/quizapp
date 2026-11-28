@@ -52,6 +52,47 @@ function scoreManualGrade({ question, grade }) {
 }
 
 /**
+ * A question's BASE point value: what a correct answer is worth before any
+ * speed/streak bonus. v1 has one flat value for every question; if questions
+ * ever get their own `points` field, this is the place to read it.
+ *
+ * @param {object} question
+ * @returns {number}
+ */
+function basePointsFor(question) {
+  return config.POINTS_PER_CORRECT_ANSWER;
+}
+
+/**
+ * The most a steal on this question can take: half the base value, rounded
+ * to the nearest integer with halves going UP (25 -> 12.5 -> 13).
+ * Deliberately based on the base value, not on what the winner actually
+ * earned, so a future speed bonus doesn't change steal sizes.
+ *
+ * @param {object} question
+ * @returns {number} a non-negative integer
+ */
+function stealAmountFor(question) {
+  const base = Math.max(0, Number(basePointsFor(question)) || 0);
+  // Math.round already rounds .5 towards +Infinity, which for non-negative
+  // values is exactly "halves up".
+  return Math.round(base / 2);
+}
+
+/**
+ * What a steal actually takes: never more than the target has, never negative.
+ * The winner gains exactly this amount, so the total number of points in the
+ * game is conserved.
+ *
+ * @param {number} amount      the intended steal (stealAmountFor)
+ * @param {number} targetScore the target's score at the moment of the steal
+ * @returns {number}
+ */
+function clampSteal(amount, targetScore) {
+  return Math.max(0, Math.min(Number(amount) || 0, Number(targetScore) || 0));
+}
+
+/**
  * Rank players highest score first. Ties are broken alphabetically by name so
  * the leaderboard is stable between renders rather than jittering.
  *
@@ -73,4 +114,11 @@ function rankPlayers(players) {
   });
 }
 
-module.exports = { scoreAnswer, scoreManualGrade, rankPlayers };
+module.exports = {
+  scoreAnswer,
+  scoreManualGrade,
+  basePointsFor,
+  stealAmountFor,
+  clampSteal,
+  rankPlayers,
+};

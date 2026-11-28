@@ -169,7 +169,38 @@
       .sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
   }
 
+  /**
+   * One-line description of a steal (snapshot.steal) for any screen.
+   * `youId` personalises it ("You stole…", "…from you"); pass null for the host.
+   * @returns {string} '' when there is no steal to describe
+   */
+  function describeSteal(steal, youId) {
+    if (!steal) return '';
+    const winner = steal.winnerId === youId ? 'You' : steal.winnerName;
+    if (steal.status === 'choosing') {
+      return steal.winnerId === youId
+        ? 'You are choosing whether to steal…'
+        : `${steal.winnerName} is choosing whether to steal…`;
+    }
+    switch (steal.outcome) {
+      case 'stole': {
+        const target = steal.targetId === youId ? 'you' : steal.targetName;
+        const points = steal.amount === 1 ? '1 point' : `${steal.amount} points`;
+        return `${winner} stole ${points} from ${target}!`;
+      }
+      case 'skipped':
+        return `${winner} chose not to steal.`;
+      case 'timeout':
+        return `${winner} ran out of time — no steal.`;
+      case 'disconnected':
+        return `${steal.winnerName} left — no steal.`;
+      default:
+        return 'No steal this round.';
+    }
+  }
+
   Quiz.ui = {
+    describeSteal,
     $,
     el,
     replaceChildren,

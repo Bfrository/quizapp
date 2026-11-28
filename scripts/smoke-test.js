@@ -9,12 +9,13 @@
  *
  * It covers the paths that are tedious to exercise by hand: every question
  * type, case-insensitive matching, the "never your own drawing" shuffle, manual
- * grading, reconnect for both a player and the host, the auto-lock timer, and
- * the snapshot boundary (asserting that correct answers do NOT reach players).
+ * grading, reconnect for both a player and the host, the auto-lock timer, the
+ * steal phase, and the snapshot boundary (asserting that correct answers do
+ * NOT reach players).
  *
  * Deliberately dependency-free apart from socket.io-client, and deliberately
  * NOT a unit test suite -- server/state/gameState.js is socket-free precisely so
- * it can be unit tested directly, which is still to be written.
+ * it can be unit tested directly (see test/, `npm test`).
  */
 
 const assert = require('node:assert/strict');
@@ -491,6 +492,60 @@ async function main() {
   check('answers are refused once the question has closed', () =>
     assert.equal(tooLate.ok, false));
 
+  // === Q5: steal ==========================================================
+  console.log('\nQ5 — steal');
+  await emit(host2, EVENTS.HOST_NEXT_QUESTION, {});
+  await emit(host2, EVENTS.HOST_CREATE_QUESTION, {
+    draft: {
+      type: QUESTION_TYPES.SINGLE_ANSWER,
+      prompt: 'Largest planet?',
+      correctAnswer: 'Jupiter',
+      timeLimitSeconds: 30,
+      stealEnabled: true,
+    },
+  });
+  await waitFor(bob, phaseIs(PHASES.QUESTION_ACTIVE), 'question 5');
+  // Bob locks in first; Alice is also right, but later.
+  await emit(bob, EVENTS.PLAYER_SUBMIT_ANSWER, { questionId: bob.snapshot.question.id, value: 'jupiter' });
+  await emit(alice2, EVENTS.PLAYER_SUBMIT_ANSWER, { questionId: bob.snapshot.question.id, value: 'Jupiter' });
+  await emit(host2, EVENTS.HOST_LOCK_QUESTION, {});
+  await Promise.all([
+    waitFor(bob, phaseIs(PHASES.STEAL), 'steal phase'),
+    waitFor(alice2, phaseIs(PHASES.STEAL), 'steal phase'),
+  ]);
+  check('first correct player gets the steal choice, with targets', () => {
+    assert.equal(bob.snapshot.stealChoice.amount, 50);
+    assert.deepEqual(bob.snapshot.stealChoice.targets.map((t) => t.name), ['Alice']);
+  });
+  check('everyone else only sees who is choosing', () => {
+    assert.equal(alice2.snapshot.stealChoice, null);
+    assert.equal(alice2.snapshot.steal.winnerName, 'Bob');
+    assert.equal(alice2.snapshot.steal.status, 'choosing');
+  });
+
+  const qid5 = bob.snapshot.stealChoice.questionId;
+  const aliceSteal = await emit(alice2, EVENTS.PLAYER_STEAL_CHOICE, { questionId: qid5, targetId: bob.clientId });
+  check('a non-winner cannot steal', () => assert.equal(aliceSteal.error.code, 'not_winner'));
+  const selfSteal = await emit(bob, EVENTS.PLAYER_STEAL_CHOICE, { questionId: qid5, targetId: bob.clientId });
+  check('the winner cannot target themselves', () => assert.equal(selfSteal.error.code, 'bad_target'));
+
+  const bobSteal = await emit(bob, EVENTS.PLAYER_STEAL_CHOICE, { questionId: qid5, targetId: alice2.clientId });
+  check('the winner can steal', () => assert.equal(bobSteal.ok, true));
+  const again = await emit(bob, EVENTS.PLAYER_STEAL_CHOICE, { questionId: qid5, targetId: null });
+  check('a second steal choice is refused', () => assert.equal(again.ok, false));
+
+  await Promise.all([
+    waitFor(bob, phaseIs(PHASES.QUESTION_RESULTS), 'q5 results'),
+    waitFor(alice2, phaseIs(PHASES.QUESTION_RESULTS), 'q5 results'),
+  ]);
+  check('steal moves half the points and everyone sees the outcome', () => {
+    assert.equal(bob.snapshot.result.totalScore, 150);
+    assert.equal(alice2.snapshot.result.totalScore, 450);
+    assert.equal(alice2.snapshot.steal.outcome, 'stole');
+    assert.equal(alice2.snapshot.steal.targetName, 'Alice');
+    assert.equal(alice2.snapshot.steal.amount, 50);
+  });
+
   // === final leaderboard ==================================================
   console.log('\nfinal leaderboard');
   await emit(host2, EVENTS.HOST_END_QUIZ, {});
@@ -504,10 +559,10 @@ async function main() {
       const ranking = client.snapshot.ranking;
       assert.equal(ranking.length, 2, `${client.label} ranking length`);
       assert.equal(ranking[0].name, 'Alice');
-      assert.equal(ranking[0].score, 400);
+      assert.equal(ranking[0].score, 450);
       assert.equal(ranking[0].rank, 1);
       assert.equal(ranking[1].name, 'Bob');
-      assert.equal(ranking[1].score, 0);
+      assert.equal(ranking[1].score, 150);
       assert.equal(ranking[1].rank, 2);
     }
   });

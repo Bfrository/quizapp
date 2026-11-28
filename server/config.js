@@ -52,6 +52,12 @@ module.exports = {
    */
   ANSWER_GRACE_MS: intFromEnv('ANSWER_GRACE_MS', 750),
 
+  /**
+   * How long the first correct answerer has to pick a steal target on a
+   * question with `stealEnabled`. Expiry counts as "no steal".
+   */
+  STEAL_TIME_LIMIT_SECONDS: intFromEnv('STEAL_TIME_LIMIT_SECONDS', 10),
+
   /** Max Socket.io message size. Drawings travel as PNG data URLs, so ~5 MB. */
   MAX_SOCKET_MESSAGE_BYTES: intFromEnv('MAX_SOCKET_MESSAGE_BYTES', 5 * 1024 * 1024),
 };

@@ -48,6 +48,9 @@
  *   PLAYER_SUBMIT_ANSWER { questionId, value }
  *   PLAYER_SUBMIT_DRAWING{ questionId, imageData }         PNG data URL
  *   PLAYER_SUBMIT_GUESS  { questionId, guess }
+ *   PLAYER_STEAL_CHOICE  { questionId, targetId }          STEAL phase, winner
+ *                        only. targetId null => "don't steal". Final: the
+ *                        first valid choice resolves the steal.
  *
  * ---------------------------- SERVER -> CLIENT --------------------------------
  *   ROOM_SYNC       Full role-filtered room snapshot. Sent on every state
@@ -87,6 +90,7 @@
     PLAYER_SUBMIT_ANSWER: 'player:submitAnswer',
     PLAYER_SUBMIT_DRAWING: 'player:submitDrawing',
     PLAYER_SUBMIT_GUESS: 'player:submitGuess',
+    PLAYER_STEAL_CHOICE: 'player:stealChoice',
 
     // --- server -> client ---
     ROOM_SYNC: 'room:sync',

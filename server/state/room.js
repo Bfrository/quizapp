@@ -43,6 +43,10 @@
  *   lockedAt             number|null
  *   resultsRevealedAt    number|null
  *   answers              { [playerId]: Answer }        auto-graded types
+ *   answerSeq            number  server arrival counter, stamps Answer.seq
+ *   // --- steal (auto-graded types only) ---
+ *   stealEnabled         boolean host setting; missing/non-true => off
+ *   steal                Steal|null  set when the STEAL phase starts
  *   // --- drawing questions only ---
  *   words                { [playerId]: string }        secret word per player
  *   drawings             { [playerId]: Drawing }
@@ -52,7 +56,16 @@
  *   guessTimeLimitSeconds number
  * }
  *
- * Answer  { value, submittedAt, correct: boolean|null, pointsAwarded: number }
+ * Answer  { value, submittedAt, seq, correct: boolean|null, pointsAwarded: number }
+ * Steal   {
+ *   winnerId    string  first player to lock in a correct answer
+ *   endsAt      number  epoch ms deadline for the winner's choice
+ *   status      'choosing' | 'resolved'
+ *   outcome     null | 'stole' | 'skipped' | 'timeout' | 'disconnected' | 'cancelled'
+ *   targetId    string|null
+ *   amount      number  points actually moved (already clamped); 0 unless 'stole'
+ *   resolvedAt  number|null
+ * }
  * Drawing { imageData, submittedAt }
  * Guess   { guess, submittedAt, correct: boolean|null, pointsAwarded: number, gradedAt }
  * -----------------------------------------------------------------------------
@@ -108,6 +121,10 @@ function createQuestion({ draft, index }) {
       lockedAt: null,
       resultsRevealedAt: null,
       answers: {},
+      answerSeq: 0,
+      // Defaults first so the validated draft can override them.
+      stealEnabled: false,
+      steal: null,
       words: {},
       drawings: {},
       guessAssignments: {},

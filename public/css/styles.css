@@ -152,6 +152,12 @@ textarea.input { resize: vertical; }
 }
 .option-correct input { width: 1.15rem; height: 1.15rem; accent-color: var(--good); }
 
+/* steal */
+.check-field { display: flex; align-items: center; gap: .5rem; font-weight: 600; cursor: pointer; margin-bottom: .25rem; }
+.check-field input { width: 1.15rem; height: 1.15rem; accent-color: var(--accent); }
+.steal-result { font-weight: 700; color: var(--warn); margin: .5rem 0 0; }
+.steal-result.is-quiet { color: var(--text-dim); font-weight: 400; }
+
 /* --- room code + QR -------------------------------------------------------- */
 .room-code {
   font-size: clamp(1.8rem, 7vw, 2.75rem);

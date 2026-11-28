@@ -45,6 +45,10 @@
    *                            else's submission" phase (drawing questions)
    *   answerKind    - hint for the player UI renderer:
    *                   'text' | 'options' | 'canvas'
+   *   supportsSteal - true  => the host may set `stealEnabled` on this type:
+   *                            the first correct answerer gets a STEAL phase.
+   *                            Requires a well-defined "first correct" moment,
+   *                            so only auto-graded types support it.
    *   validateDraft(draft) -> { errors: string[], data: object }
    *                   `data` holds the type-specific fields that get copied onto
    *                   the created question. Runs on BOTH client and server.
@@ -58,6 +62,7 @@
       autoGraded: true,
       hasGuessPhase: false,
       answerKind: 'text',
+      supportsSteal: true,
       validateDraft(draft) {
         const errors = [];
         const correctAnswer = cleanText(draft.correctAnswer, LIMITS.ANSWER_MAX);
@@ -81,6 +86,7 @@
       autoGraded: true,
       hasGuessPhase: false,
       answerKind: 'options',
+      supportsSteal: true,
       validateDraft(draft) {
         const errors = [];
         const rawOptions = Array.isArray(draft.options) ? draft.options : [];
@@ -121,6 +127,7 @@
       autoGraded: false,
       hasGuessPhase: true,
       answerKind: 'canvas',
+      supportsSteal: false,
       validateDraft(draft) {
         const errors = [];
         const guessTimeLimitSeconds = clampTime(
@@ -184,11 +191,16 @@
 
     if (errors.length) return { ok: false, errors };
 
+    // Strictly opt-in: anything but a literal `true` (missing, "true", 1, ...)
+    // means off, so old clients and old drafts keep the pre-steal behaviour.
+    // Types that cannot support it silently ignore the flag.
+    const stealEnabled = Boolean(def.supportsSteal) && input.stealEnabled === true;
+
     return {
       ok: true,
       errors: [],
       question: Object.assign(
-        { type: def.id, prompt, timeLimitSeconds },
+        { type: def.id, prompt, timeLimitSeconds, stealEnabled },
         data
       ),
     };
@@ -200,6 +212,7 @@
       id: def.id,
       label: def.label,
       description: def.description,
+      supportsSteal: Boolean(def.supportsSteal),
     }));
   }
 

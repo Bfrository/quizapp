@@ -127,6 +127,21 @@
             <input class="input input-num" id="q-time" type="number" min="5" max="600" value="30">
           </label>
 
+          <!-- Steal setting. Only shown for types that support it (auto-graded).
+               It is deliberately NOT cleared after asking, so ticking it once
+               effectively enables steal for every following question. -->
+          <div class="field" id="field-steal">
+            <label class="check-field">
+              <input type="checkbox" id="q-steal">
+              <span>Allow steal</span>
+            </label>
+            <p class="sub small">
+              The first player to answer correctly may steal half this question's
+              points from another player (10 seconds to choose). Stays ticked for
+              the next questions until you untick it.
+            </p>
+          </div>
+
           <p class="errors" id="q-errors" hidden></p>
           <button class="btn btn-primary btn-lg" type="submit" id="btn-ask">Ask this question</button>
         </form>
@@ -175,12 +190,29 @@
     <button class="btn btn-primary btn-lg" id="btn-reveal">Show results to players</button>
   </section>
 
+  <!-- ==================== HOST: steal phase ==================== -->
+  <section class="screen screen-wide" id="screen-host-steal" hidden>
+    <div class="card center">
+      <div class="row row-between">
+        <span class="pill">Steal!</span>
+        <span class="countdown" id="host-steal-countdown" data-deadline="">—</span>
+      </div>
+      <h2 class="question-text" id="host-steal-text"></h2>
+      <p class="sub">The question will finish automatically once they choose or time runs out.</p>
+    </div>
+    <div class="card">
+      <h2 class="card-title">Scoreboard</h2>
+      <ol class="leaderboard" id="host-steal-scoreboard"></ol>
+    </div>
+  </section>
+
   <!-- ==================== HOST: results between questions ==================== -->
   <section class="screen screen-wide" id="screen-host-results" hidden>
     <div class="card">
       <h2 class="card-title">Question <span id="results-qnum"></span> results</h2>
       <p class="question-text" id="results-prompt"></p>
       <p class="answer-key" id="results-answer-key"></p>
+      <p class="steal-result" id="results-steal" hidden></p>
     </div>
     <div class="card">
       <h2 class="card-title">Scoreboard</h2>
@@ -239,11 +271,28 @@
     <p class="submitted-note" id="pg-submitted" hidden>Guess submitted — you can still change it.</p>
   </section>
 
+  <!-- ==================== PLAYER: steal choice (winner only) ==================== -->
+  <section class="screen" id="screen-player-steal" hidden>
+    <div class="row row-between">
+      <span class="pill">You were first!</span>
+      <span class="countdown" id="ps-countdown" data-deadline="">—</span>
+    </div>
+    <h2 class="question-text" id="ps-title">Steal points from someone?</h2>
+    <p class="sub" id="ps-help"></p>
+    <!-- Built once per question so a snapshot can't wipe a choice mid-tap. -->
+    <div class="option-buttons" id="ps-targets"></div>
+    <button class="btn btn-ghost btn-lg" type="button" id="ps-skip">Don't steal</button>
+    <p class="submitted-note" id="ps-sent" hidden>Choice sent…</p>
+  </section>
+
   <!-- ==================== PLAYER: per-question result ==================== -->
   <section class="screen" id="screen-player-results" hidden>
     <div class="card center" id="pr-verdict-card">
       <p class="verdict" id="pr-verdict"></p>
       <p class="points" id="pr-points"></p>
+    </div>
+    <div class="card center" id="pr-steal-card" hidden>
+      <p class="steal-result" id="pr-steal"></p>
     </div>
     <div class="card" id="pr-detail"></div>
     <div class="card center">

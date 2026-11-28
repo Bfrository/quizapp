@@ -53,11 +53,17 @@ npm run smoke
 ```
 
 [`scripts/smoke-test.js`](scripts/smoke-test.js) drives a host and two players as real
-Socket.io clients through 39 assertions: every question type, case-insensitive matching,
+Socket.io clients through 46 assertions: every question type, case-insensitive matching,
 the "never your own drawing" shuffle, manual grading (including the host changing their
-mind), player *and* host reconnect, the auto-lock timer, and the snapshot boundary — it
+mind), player *and* host reconnect, the auto-lock timer, the steal phase, and the snapshot boundary — it
 asserts that correct answers and `correct` option flags never reach a player. Run it
 after touching anything in `server/`.
+
+Unit tests (no server needed) live in [`test/`](test/) and drive `gameState` directly:
+
+```bash
+npm test
+```
 
 ---
 
@@ -252,9 +258,10 @@ string anywhere else — import it from there.
 | `player:submitAnswer` | `{questionId, value}` | player | text answer, or an array of option ids |
 | `player:submitDrawing` | `{questionId, imageData}` | player | PNG data URL |
 | `player:submitGuess` | `{questionId, guess}` | player | guess about someone else's drawing |
+| `player:stealChoice` | `{questionId, targetId}` | steal winner | `STEAL` phase only; `targetId: null` = don't steal. Final |
 
 Answers, drawings and guesses can all be **resubmitted** until the phase closes; only
-the last one counts.
+the last one counts. A steal choice is the exception: the first valid one is final.
 
 ### Server → client
 
@@ -311,6 +318,36 @@ LOBBY ──host creates a question──> QUESTION_ACTIVE
 
 `LOBBY` doubles as the waiting room *and* the between-questions question builder — from
 a player's point of view both are "waiting for the host", so they share a phase.
+
+### The steal phase
+
+Auto-graded questions can have **Allow steal** ticked in the builder (`stealEnabled`
+on the question; off by default, and anything other than a literal `true` counts as
+off). The checkbox stays ticked between questions, so ticking it once turns steal on
+for the rest of the quiz until it's unticked. Drawing questions don't support it.
+
+When such a question locks, the server inserts a `STEAL` phase between grading and
+`QUESTION_RESULTS`:
+
+```
+QUESTION_ACTIVE ──lock──> (grade) ──> STEAL ──choice / 10 s / winner leaves──> QUESTION_RESULTS
+```
+
+- **Winner:** the player whose graded answer was correct and arrived *first* by server
+  time (`answer.submittedAt`, tie-broken by server arrival order `answer.seq`). Answers
+  can be changed until the lock; changing re-times your answer.
+- **Targets:** every *other* player who is still in the room, connected, and has more
+  than 0 points. If there is no winner, the winner is already offline, or there are no
+  targets, the phase is skipped entirely.
+- **Amount:** half the question's base value, halves rounded up (100 → 50, 25 → 13),
+  clamped to what the target actually has. The winner gains exactly what was taken.
+  See `stealAmountFor` / `clampSteal` in `server/game/scoring.js`.
+- **Ending it:** the winner picks a target or "Don't steal" (final), or
+  `STEAL_TIME_LIMIT_SECONDS` (10) runs out, or the winner disconnects. The last two
+  mean no steal. Every exit goes through `gameState.resolveSteal`, which runs at most
+  once per question.
+- **Scores stay derived:** the steal is stored on the question (`question.steal`) and
+  `recomputeScores` replays it in question order.
 
 ---
 
@@ -547,6 +584,7 @@ All in [`server/config.js`](server/config.js), all overridable by environment va
 | `PUBLIC_BASE_URL` | *(guessed)* | Origin encoded in the QR code — **set this for phone play** |
 | `ROOM_CODE_WORD_COUNT` | `2` | Words per room code |
 | `POINTS_PER_CORRECT_ANSWER` | `100` | Flat score per correct answer |
+| `STEAL_TIME_LIMIT_SECONDS` | `10` | How long a steal winner has to choose |
 | `ALLOW_LATE_JOIN` | `true` | Can players join after the quiz starts? |
 | `ROOM_IDLE_TTL_MS` | `1800000` | How long an unattended room survives |
 | `ANSWER_GRACE_MS` | `750` | Latency allowance past a deadline |
