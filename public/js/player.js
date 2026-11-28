@@ -239,6 +239,8 @@
 
     const canvasHost = el('div');
     area.appendChild(canvasHost);
+    // Lets the layout widen and tighten up around the board (styles.css).
+    document.body.classList.add('is-drawing');
     canvas = Quiz.drawing.mount(canvasHost);
 
     function send() {
@@ -273,6 +275,8 @@
   }
 
   function clearCanvas() {
+    if (canvas && typeof canvas.destroy === 'function') canvas.destroy();
+    document.body.classList.remove('is-drawing');
     canvas = null;
     clearTimeout(autoSubmitTimer);
     autoSubmitTimer = null;

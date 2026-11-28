@@ -253,21 +253,193 @@ textarea.input { resize: vertical; }
 .option-buttons .btn { text-align: left; }
 
 /* --- drawing --------------------------------------------------------------- */
+/*
+ * The board is the canvas + toolbar (public/js/drawing.js). Phones: toolbar
+ * directly under the canvas, within thumb reach. Wide or landscape screens:
+ * toolbar in a side column. The canvas keeps 4:3 and is as large as fits:
+ * full width, but never so tall that the toolbar falls off-screen
+ * (--draw-chrome = the vertical space everything else needs).
+ */
+body.is-drawing #app { max-width: 64rem; padding-bottom: 1.5rem; }
+body.is-drawing .secret-word { margin: .1rem 0 .5rem; }
+
+.draw-board { --draw-chrome: 23rem; display: flex; flex-direction: column; gap: .6rem; margin-bottom: .75rem; }
+
 .canvas-wrap {
-  background: #fff;
+  position: relative;
+  width: 100%;
+  max-width: calc((100vh - var(--draw-chrome)) * 4 / 3);
+  max-width: calc((100dvh - var(--draw-chrome)) * 4 / 3);
+  min-width: min(100%, 15rem); /* tiny/short screens: stay usable, let the page scroll */
+  aspect-ratio: 4 / 3;
+  margin: 0 auto;
+  background: #fff; /* overridden inline by the background toggle */
   border-radius: var(--radius);
   overflow: hidden;
-  margin-bottom: .6rem;
+  box-shadow: 0 0 0 1px var(--line);
   /* Stop the browser scrolling/zooming when a finger drags across the canvas. */
   touch-action: none;
+  transition: background-color 160ms ease;
 }
-#draw-canvas { display: block; width: 100%; height: auto; touch-action: none; cursor: crosshair; }
-.draw-tools { display: flex; gap: .5rem; flex-wrap: wrap; margin-bottom: .6rem; }
+#draw-canvas {
+  display: block; width: 100%; height: 100%;
+  touch-action: none; cursor: crosshair;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+}
+#draw-canvas[data-tool="fill"] { cursor: cell; }
+
+.draw-toolbar {
+  display: flex; flex-direction: column; gap: .55rem;
+  background: var(--bg-card); border: 1px solid var(--line);
+  border-radius: var(--radius); padding: .6rem;
+  min-width: 0;
+}
+.draw-row { display: flex; align-items: center; gap: .45rem; min-width: 0; }
+/* All tool buttons share one grid so a phone fits all 7 on one row; the groups
+   are only semantic (display: contents). Narrower screens wrap automatically. */
+.draw-row-tools { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 4px; }
+.tool-group { display: contents; }
+.draw-row-tools .tool-btn { width: 100%; }
+.draw-label { color: var(--text-dim); font-size: .8rem; flex: none; }
+
+/* 44x44 minimum tap targets throughout. */
+.tool-btn {
+  width: 44px; height: 44px; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--bg-card-2); color: var(--text);
+  border: 1px solid var(--line); border-radius: 10px; padding: 0; cursor: pointer;
+}
+.tool-btn:hover:not(:disabled) { border-color: var(--accent-2); }
+.tool-btn.is-active { background: var(--accent); border-color: var(--accent-2); box-shadow: 0 0 0 2px var(--accent-2); }
+.tool-btn:disabled { opacity: .35; cursor: not-allowed; }
+.tool-btn-danger { color: var(--bad); }
+
+.draw-confirm {
+  display: flex; align-items: center; flex-wrap: wrap; gap: .5rem;
+  padding: .5rem .6rem; border-radius: 10px;
+  background: rgba(239, 68, 68, .12); border: 1px solid var(--bad);
+  font-size: .9rem;
+}
+.draw-confirm[hidden] { display: none; }
+.draw-confirm span { flex: 1; min-width: 10rem; }
+
+/* Colour strips scroll sideways rather than wrapping into a tall block. */
+.swatch-strip {
+  overflow-x: auto; overflow-y: hidden;
+  padding: 9px 8px; margin: -6px -8px; /* room for the selection ring */
+  scrollbar-width: thin;
+  touch-action: pan-x;
+}
+.swatch-strip-recent[hidden] { display: none; }
+/* On touch screens the half-visible last swatch already says "scrolls". */
+@media (pointer: coarse) {
+  .swatch-strip { scrollbar-width: none; }
+  .swatch-strip::-webkit-scrollbar { display: none; }
+}
 .swatch {
-  width: 2rem; height: 2rem; border-radius: 50%;
-  border: 2px solid var(--line); padding: 0; cursor: pointer;
+  position: relative; flex: none;
+  width: 44px; height: 44px; border-radius: 50%;
+  background: var(--swatch, transparent);
+  border: 2px solid rgba(255, 255, 255, .28);
+  padding: 0; cursor: pointer;
+  transition: transform 100ms ease, box-shadow 100ms ease;
 }
-.swatch.is-selected { border-color: var(--text); transform: scale(1.12); }
+/* Selected: a thick ring with a gap, readable on any colour (incl. white/black). */
+.swatch.is-selected {
+  transform: scale(1.06);
+  box-shadow: 0 0 0 3px var(--bg-card), 0 0 0 6px var(--accent-2);
+}
+.swatch-strip-recent .swatch { width: 44px; height: 44px; }
+.swatch-custom {
+  display: inline-block;
+  background: conic-gradient(#ef4444, #f59e0b, #facc15, #22c55e, #06b6d4, #3b82f6, #a855f7, #ec4899, #ef4444);
+}
+/* Inner dot shows the chosen custom colour once one is picked. */
+.swatch-custom::after {
+  content: '+'; position: absolute; inset: 9px; border-radius: 50%;
+  background: var(--swatch, var(--bg-card)); color: var(--text);
+  display: flex; align-items: center; justify-content: center;
+  font-weight: 800; line-height: 1; pointer-events: none;
+}
+.swatch-custom.is-selected::after { content: ''; }
+.swatch-custom-input {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  opacity: 0; cursor: pointer; border: 0; padding: 0;
+}
+
+.draw-row-size { gap: .6rem; }
+.brush-preview {
+  flex: none; width: 48px; height: 48px; border-radius: 10px;
+  display: flex; align-items: center; justify-content: center;
+  overflow: hidden; border: 1px solid var(--line);
+}
+.brush-preview-dot { display: block; border-radius: 50%; max-width: 46px; max-height: 46px; }
+.brush-preview-dot.is-eraser { border: 2px dashed var(--text-dim); }
+.size-slider-wrap { flex: 1; display: flex; align-items: center; gap: .4rem; min-width: 6rem; }
+.size-value { width: 2.6rem; text-align: right; font-variant-numeric: tabular-nums; }
+.size-presets { display: flex; gap: .3rem; flex: none; }
+.size-btn {
+  min-width: 44px; height: 44px; padding: 0 .4rem;
+  background: var(--bg-card-2); color: var(--text);
+  border: 1px solid var(--line); border-radius: 10px;
+  font-weight: 700; cursor: pointer;
+}
+.size-btn.is-active { background: var(--accent); border-color: var(--accent-2); }
+
+/* Range input with a big, touch-friendly thumb. */
+.brush-slider {
+  -webkit-appearance: none; appearance: none;
+  flex: 1; min-width: 0; height: 44px; margin: 0;
+  background: transparent; cursor: pointer;
+  touch-action: none; /* horizontal drags adjust the slider, never scroll */
+}
+.brush-slider::-webkit-slider-runnable-track { height: 8px; border-radius: 4px; background: var(--bg-card-2); border: 1px solid var(--line); }
+.brush-slider::-moz-range-track { height: 8px; border-radius: 4px; background: var(--bg-card-2); border: 1px solid var(--line); }
+.brush-slider::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 28px; height: 28px; margin-top: -11px;
+  border-radius: 50%; background: var(--accent); border: 3px solid var(--text);
+}
+.brush-slider::-moz-range-thumb {
+  width: 22px; height: 22px; border-radius: 50%;
+  background: var(--accent); border: 3px solid var(--text);
+}
+.brush-slider:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 2px; }
+
+/* Narrow phones: presets drop under the slider instead of squashing it. */
+@media (max-width: 26rem) {
+  .draw-row-size { flex-wrap: wrap; }
+  .size-presets { width: 100%; justify-content: space-between; }
+  .size-btn { flex: 1; }
+}
+
+/* Wide screens and landscape phones: toolbar becomes a side column. */
+@media (min-width: 52rem), (orientation: landscape) and (min-width: 36rem) {
+  .draw-board {
+    --draw-chrome: 13rem;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 17.5rem;
+    align-items: start;
+  }
+  .draw-row-size { flex-wrap: wrap; }
+  .size-presets { width: 100%; justify-content: space-between; }
+  .size-btn { flex: 1; }
+  .swatch-strip { flex-wrap: wrap; overflow: visible; margin: 0; padding: 4px; }
+  /* If the toolbar is taller than the screen it scrolls on its own and stays
+     beside the canvas instead of running off the bottom. */
+  .draw-toolbar {
+    position: sticky; top: .5rem;
+    max-height: calc(100vh - 1rem); max-height: calc(100dvh - 1rem);
+    overflow-y: auto; overscroll-behavior: contain;
+  }
+}
+
+/* Short landscape phones: the page header scrolls away, so let the canvas use
+   (almost) the full screen height, and tighten the header. */
+@media (orientation: landscape) and (max-height: 32rem) {
+  .draw-board { --draw-chrome: 2.5rem; }
+  body.is-drawing .question-text { font-size: 1.1rem; margin-bottom: .25rem; }
+  body.is-drawing .secret-word { font-size: 1.4rem; margin: 0 0 .4rem; }
+}
 .drawing {
   display: block; width: 100%; max-width: 26rem; margin: 0 auto;
   background: #fff; border-radius: var(--radius);

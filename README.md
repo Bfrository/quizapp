@@ -190,7 +190,7 @@ quizapp/
         ├── ui.js              DOM helpers, screens, toasts, countdown ticker.
         ├── host.js            Host UI: builder, live tracking, grading, scoreboard.
         ├── player.js          Player UI: answering, drawing, guessing, feedback.
-        └── drawing.js         Touch-friendly canvas.
+        └── drawing.js         Drawing board: tools, palette, brush size, undo/redo.
 ```
 
 Three ideas hold it together:
