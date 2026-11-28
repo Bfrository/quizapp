@@ -4,8 +4,8 @@
  * Unit tests for the "steal" feature, driving server/state/gameState.js
  * directly (no sockets). Run with `npm test`.
  *
- * Time is mocked (Date + setTimeout) so "who answered first" and the 10-second
- * steal timeout are deterministic.
+ * Time is mocked (Date + setTimeout) so "who answered first" and the steal
+ * timeout are deterministic.
  */
 
 const { test, describe, beforeEach, afterEach, mock } = require('node:test');
@@ -274,7 +274,7 @@ describe('steal flow', () => {
     assert.deepEqual(scores(), { p1: 200, p2: 200, p3: 100 });
   });
 
-  test('the 10-second timeout counts as no steal', () => {
+  test('the steal timeout (STEAL_TIME_LIMIT_SECONDS) counts as no steal', () => {
     toStealPhase();
     assert.equal(current().steal.endsAt - Date.now(), config.STEAL_TIME_LIMIT_SECONDS * 1000);
     mock.timers.tick(config.STEAL_TIME_LIMIT_SECONDS * 1000 - 1);

@@ -352,7 +352,7 @@ When such a question locks, the server inserts a `STEAL` phase between grading a
 `QUESTION_RESULTS`:
 
 ```
-QUESTION_ACTIVE ──lock──> (grade) ──> STEAL ──choice / 10 s / winner leaves──> QUESTION_RESULTS
+QUESTION_ACTIVE ──lock──> (grade) ──> STEAL ──choice / 15 s / winner leaves──> QUESTION_RESULTS
 ```
 
 - **Winner:** the player whose graded answer was correct and arrived *first* by server
@@ -365,7 +365,7 @@ QUESTION_ACTIVE ──lock──> (grade) ──> STEAL ──choice / 10 s / wi
   clamped to what the target actually has. The winner gains exactly what was taken.
   See `stealAmountFor` / `clampSteal` in `server/game/scoring.js`.
 - **Ending it:** the winner picks a target or "Don't steal" (final), or
-  `STEAL_TIME_LIMIT_SECONDS` (10) runs out, or the winner disconnects. The last two
+  `STEAL_TIME_LIMIT_SECONDS` (15) runs out, or the winner disconnects. The last two
   mean no steal. Every exit goes through `gameState.resolveSteal`, which runs at most
   once per question.
 - **Scores stay derived:** the steal is stored on the question (`question.steal`) and
@@ -606,7 +606,7 @@ All in [`server/config.js`](server/config.js), all overridable by environment va
 | `PUBLIC_BASE_URL` | *(guessed)* | Origin encoded in the QR code — **set this for phone play** |
 | `ROOM_CODE_WORD_COUNT` | `2` | Words per room code |
 | `POINTS_PER_CORRECT_ANSWER` | `100` | Flat score per correct answer |
-| `STEAL_TIME_LIMIT_SECONDS` | `10` | How long a steal winner has to choose |
+| `STEAL_TIME_LIMIT_SECONDS` | `15` | How long a steal winner has to choose |
 | `ALLOW_LATE_JOIN` | `true` | Can players join after the quiz starts? |
 | `ROOM_IDLE_TTL_MS` | `1800000` | How long an unattended room survives |
 | `ANSWER_GRACE_MS` | `750` | Latency allowance past a deadline |

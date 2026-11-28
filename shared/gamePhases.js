@@ -18,7 +18,7 @@
  *     |           correctly and there is a valid target:
  *     |           STEAL ........ the FIRST correct player may take points
  *     |             |            from another player (or skip)
- *     |             |  choice made / 10 s timeout / winner disconnects
+ *     |             |  choice made / 15 s timeout / winner disconnects
  *     |             v
  *     |           QUESTION_RESULTS
  *     |
