@@ -46,10 +46,19 @@
    * Room codes are letters only and case-insensitive, so the canonical form is
    * lower-case with every non-letter stripped. This means players can type
    * "Brave-Otter", "BRAVEOTTER" or "brave otter" and all of them work.
+   *
+   * Accented letters are folded to plain ASCII first (é -> e, å -> a, plus the
+   * Nordic letters that don't decompose: æ -> ae, ø -> o), so a code shown as
+   * "LUR AUDITØR" can be typed as "lur auditør" or "lurauditor" -- both work,
+   * even on a keyboard without ø.
    */
   function normalizeRoomCode(value) {
     return String(value == null ? '' : value)
       .toLowerCase()
+      .normalize('NFD')
+      .replace(/[̀-ͯ]/g, '')
+      .replace(/æ/g, 'ae')
+      .replace(/ø/g, 'o')
       .replace(/[^a-z]/g, '')
       .slice(0, LIMITS.ROOM_CODE_MAX);
   }

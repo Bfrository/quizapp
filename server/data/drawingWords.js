@@ -14,15 +14,14 @@
  */
 
 const POOL = [
-  'astronaut',
-  'bicycle',
-  'birthday cake',
-  'campfire',
-  'cactus',
-  'castle',
-  'dinosaur',
-  'dragon',
-  'elephant',
+  'lottdokumentasjon',
+  'sykkelbod',
+  'rekkverk',
+  'teamleder',
+  'sjef',
+  'site director',
+  'kantine',
+  'Resepsjonist',
   'fishing rod',
   'ghost',
   'guitar',

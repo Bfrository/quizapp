@@ -56,6 +56,18 @@ function formatRoomCode(code) {
   return words.join(' ').toUpperCase();
 }
 
+/**
+ * Every list word as { key, display }: `key` is its normalized form (what it
+ * contributes to a stored code), `display` is the word as written in the list.
+ * Matching on `key` is what lets list words with capitals, spaces or æ/ø/å
+ * ("Site Director", "Auditør") be found again and shown as written.
+ * Longest first, for the greedy split below.
+ */
+const VOCABULARY = [...ADJECTIVES, ...NOUNS]
+  .map((word) => ({ key: normalizeRoomCode(word), display: word }))
+  .filter((entry) => entry.key.length > 0)
+  .sort((a, b) => b.key.length - a.key.length);
+
 /** Best-effort split of a joined code back into its source words. */
 function splitIntoWords(code) {
   const remaining = String(code || '');
@@ -63,12 +75,11 @@ function splitIntoWords(code) {
   let cursor = 0;
   // Greedily match the longest known word at each position. Falls back to
   // returning the raw code if it wasn't built from the current word lists.
-  const vocabulary = [...ADJECTIVES, ...NOUNS].sort((a, b) => b.length - a.length);
   while (cursor < remaining.length) {
-    const match = vocabulary.find((word) => remaining.startsWith(word, cursor));
+    const match = VOCABULARY.find((entry) => remaining.startsWith(entry.key, cursor));
     if (!match) return [remaining];
-    out.push(match);
-    cursor += match.length;
+    out.push(match.display);
+    cursor += match.key.length;
   }
   return out.length ? out : [remaining];
 }
