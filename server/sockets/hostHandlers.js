@@ -140,6 +140,17 @@ function register(io, socket) {
     hostAction(socket, ack, (room) => gameState.lockGuessing(room))
   );
 
+  /** HOST_GRADE_GRID { playerId, marks, points? } -- tick correct grid cells. */
+  socket.on(EVENTS.HOST_GRADE_GRID, (payload = {}, ack) =>
+    hostAction(socket, ack, (room) =>
+      gameState.gradeGrid(room, {
+        playerId: payload && payload.playerId != null ? String(payload.playerId) : null,
+        marks: payload && payload.marks,
+        points: payload ? payload.points : undefined,
+      })
+    )
+  );
+
   /** HOST_GRADE_GUESS { guesserId, correct, points? } -- manual drawing grading. */
   socket.on(EVENTS.HOST_GRADE_GUESS, (payload = {}, ack) =>
     hostAction(socket, ack, (room) =>
@@ -173,6 +184,16 @@ function register(io, socket) {
    */
   socket.on(EVENTS.HOST_CLOSE_ROOM, (payload, ack) =>
     hostAction(socket, ack, (room) => gameState.closeLobby(room))
+  );
+
+  /** HOST_ADJUST_SCORE { playerId, amount } -- manual +/- points in the lobby. */
+  socket.on(EVENTS.HOST_ADJUST_SCORE, (payload = {}, ack) =>
+    hostAction(socket, ack, (room) =>
+      gameState.adjustScore(room, {
+        playerId: payload && payload.playerId != null ? String(payload.playerId) : null,
+        amount: payload && payload.amount,
+      })
+    )
   );
 }
 

@@ -22,6 +22,16 @@
  *   playerOrder     string[] player ids in join order (stable list rendering)
  *   questions       Question[]
  *   currentQuestionIndex number  -1 before the first question
+ *   adjustments     Adjustment[]  host's manual point changes, oldest first
+ * }
+ *
+ * Adjustment {
+ *   id              number  1, 2, 3, ... (per room)
+ *   playerId        string
+ *   amount          number  non-zero integer; negative = points taken away
+ *   afterQuestions  number  how many questions had been asked at the time, so
+ *                           recomputeScores can replay it at the right point
+ *   at              number  epoch ms
  * }
  *
  * Player {
@@ -91,6 +101,7 @@ function createRoom({ code, hostClientId, joinUrl, qrDataUrl }) {
     playerOrder: [],
     questions: [],
     currentQuestionIndex: -1,
+    adjustments: [],
   };
 }
 

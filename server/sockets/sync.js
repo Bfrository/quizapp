@@ -90,7 +90,34 @@ function describeAnswerValue(question, value) {
       .map((o) => o.text)
       .join(', ');
   }
+  if (question.type === QUESTION_TYPES.GRID) {
+    const cells = Array.isArray(value) ? value : [];
+    return `${cells.filter(Boolean).length} of ${cells.length} cells filled`;
+  }
   return String(value);
+}
+
+/** The grid's (optional) labels and point value -- nothing secret in them. */
+function gridInfo(question) {
+  if (question.type !== QUESTION_TYPES.GRID) return null;
+  return {
+    size: 4,
+    columnLabels: question.columnLabels || [],
+    rowLabels: question.rowLabels || [],
+    pointsPerCell: question.pointsPerCell,
+  };
+}
+
+/** One player's grid as the host grades it / the player sees it afterwards. */
+function gridAnswerView(question, answer) {
+  const marks = Array.isArray(answer.marks) ? answer.marks : [];
+  return {
+    cells: Array.isArray(answer.value) ? answer.value : [],
+    marks,
+    correctCount: marks.filter(Boolean).length,
+    pointsOverride: answer.pointsOverride == null ? null : answer.pointsOverride,
+    pointsAwarded: answer.pointsAwarded || 0,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -130,6 +157,7 @@ function hostSnapshot(room) {
     autoGraded: Boolean(def.autoGraded),
     answerKind: def.answerKind,
     stealEnabled: stealRules.isStealEnabled(question),
+    grid: gridInfo(question),
   };
   snapshot.steal = stealSummary(room, question);
 
@@ -193,6 +221,21 @@ function hostSnapshot(room) {
         pointsAwarded: answer && room.phase === PHASES.QUESTION_RESULTS ? answer.pointsAwarded : 0,
       };
     });
+
+    // 4x4 grids: the host's grading cards, one per player who filled one in.
+    if (
+      question.type === QUESTION_TYPES.GRID &&
+      (room.phase === PHASES.HOST_REVIEW || room.phase === PHASES.QUESTION_RESULTS)
+    ) {
+      live.gridReviews = Object.entries(question.answers)
+        .map(([playerId, answer]) =>
+          Object.assign(
+            { playerId, playerName: nameOf(room, playerId) },
+            gridAnswerView(question, answer)
+          )
+        )
+        .sort((a, b) => a.playerName.localeCompare(b.playerName));
+    }
   }
 
   live.playerCount = players.length;
@@ -217,6 +260,13 @@ function playerSnapshot(room, playerId) {
   snapshot.you = me
     ? { id: me.id, name: me.name, score: me.score }
     : { id: playerId, name: '', score: 0 };
+
+  // The host's most recent manual change to THIS player's points, so their
+  // client can show "The host gave you +50 points". `id` lets the client tell
+  // a new adjustment from one it has already shown.
+  const mine = (room.adjustments || []).filter((a) => a.playerId === playerId);
+  const latest = mine[mine.length - 1];
+  snapshot.lastAdjustment = latest ? { id: latest.id, amount: latest.amount } : null;
 
   const question = roomModel.currentQuestion(room);
   snapshot.question = null;
@@ -244,6 +294,9 @@ function playerSnapshot(room, playerId) {
     allowMultiple: Boolean(question.allowMultiple),
     // Drawing questions: this player's own secret word.
     yourWord: question.type === QUESTION_TYPES.DRAWING ? question.words[playerId] || null : null,
+    // Grid questions: labels + points per cell (the host's ticks are NOT
+    // included here -- they only arrive with the results).
+    grid: gridInfo(question),
   };
 
   const myAnswer = question.answers[playerId];
@@ -290,14 +343,34 @@ function playerSnapshot(room, playerId) {
 
   // --- results: tell this player how THEY did, and nothing about anyone else
   if (isOver) {
-    snapshot.result = question.type === QUESTION_TYPES.DRAWING
-      ? drawingResultFor(room, question, playerId)
-      : autoResultFor(room, question, playerId);
+    if (question.type === QUESTION_TYPES.DRAWING) {
+      snapshot.result = drawingResultFor(room, question, playerId);
+    } else if (question.type === QUESTION_TYPES.GRID) {
+      snapshot.result = gridResultFor(question, playerId);
+    } else {
+      snapshot.result = autoResultFor(room, question, playerId);
+    }
     snapshot.result.totalScore = snapshot.you.score;
     snapshot.scoreboard = scoring.rankPlayers(publicPlayers(room));
   }
 
   return snapshot;
+}
+
+/** A player's own grid back, with the host's ticks and their points. */
+function gridResultFor(question, playerId) {
+  const answer = question.answers[playerId];
+  const view = answer ? gridAnswerView(question, answer) : null;
+  return Object.assign(
+    {
+      kind: 'grid',
+      answered: Boolean(answer && answer.value && answer.value.some(Boolean)),
+      correct: Boolean(answer && answer.correct),
+      pointsAwarded: view ? view.pointsAwarded : 0,
+      grid: gridInfo(question),
+    },
+    view || { cells: [], marks: [], correctCount: 0, pointsOverride: null }
+  );
 }
 
 function autoResultFor(room, question, playerId) {

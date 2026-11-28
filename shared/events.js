@@ -39,11 +39,15 @@
  *   HOST_LOCK_QUESTION   { }        close answering early
  *   HOST_LOCK_GUESSING   { }        close drawing-guessing early
  *   HOST_GRADE_GUESS     { guesserId, correct, points? }   manual drawing grading
+ *   HOST_GRADE_GRID      { playerId, marks: boolean[16], points? }  4x4 grid
+ *                        grading; marks is the FULL set, points null = auto
  *   HOST_REVEAL_RESULTS  { }        finish review -> per-question results
  *   HOST_NEXT_QUESTION   { }        results -> question builder
  *   HOST_END_QUIZ        { }        -> final leaderboard
  *   HOST_CLOSE_ROOM      { }        LOBBY only: delete the room; everyone
  *                                   gets SESSION_INVALID { reason: 'room_closed' }
+ *   HOST_ADJUST_SCORE    { playerId, amount }  LOBBY only: add (amount > 0) or
+ *                                   remove (amount < 0) points by hand
  *
  *   PLAYER_JOIN_ROOM     { roomCode }                      -> JOIN_ACCEPTED
  *   PLAYER_SET_NAME      { name }    completes the join, adds player to room
@@ -82,10 +86,12 @@
     HOST_LOCK_QUESTION: 'host:lockQuestion',
     HOST_LOCK_GUESSING: 'host:lockGuessing',
     HOST_GRADE_GUESS: 'host:gradeGuess',
+    HOST_GRADE_GRID: 'host:gradeGrid',
     HOST_REVEAL_RESULTS: 'host:revealResults',
     HOST_NEXT_QUESTION: 'host:nextQuestion',
     HOST_END_QUIZ: 'host:endQuiz',
     HOST_CLOSE_ROOM: 'host:closeRoom',
+    HOST_ADJUST_SCORE: 'host:adjustScore',
 
     // --- client -> server: player actions ---
     PLAYER_JOIN_ROOM: 'player:joinRoom',

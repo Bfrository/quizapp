@@ -28,8 +28,12 @@
   let guessKey = null; // question id the guess screen was built for
   let canvas = null; // active drawing controller, if any
   let autoSubmitTimer = null;
+  let gridSaveTimer = null; // debounce for grid autosave
   let stealKey = null; // question id + target ids the steal buttons were built for
   let stealSentFor = null; // question id a steal choice was already sent for
+  // Id of the host's latest manual points change we've accounted for.
+  // `undefined` = no snapshot seen yet (so we don't replay old ones on join).
+  let seenAdjustmentId = undefined;
 
   // ==========================================================================
   // one-time wiring
@@ -47,6 +51,7 @@
   // ==========================================================================
   /** @param {object} snapshot the player view from server/sockets/sync.js */
   function render(snapshot) {
+    announceAdjustment(snapshot.lastAdjustment);
     switch (snapshot.phase) {
       case PHASES.LOBBY:
         renderWaiting(
@@ -63,7 +68,12 @@
         renderGuess(snapshot);
         break;
       case PHASES.HOST_REVIEW:
-        renderWaiting(snapshot, 'The host is marking the guesses…');
+        renderWaiting(
+          snapshot,
+          snapshot.question && snapshot.question.answerKind === 'grid'
+            ? 'The host is checking the grids…'
+            : 'The host is marking the guesses…'
+        );
         break;
       case PHASES.STEAL:
         // Only the winner gets `stealChoice`; everyone else waits on them.
@@ -121,7 +131,8 @@
         : snapshot.yourAnswer != null &&
           snapshot.yourAnswer !== '' &&
           !(Array.isArray(snapshot.yourAnswer) && snapshot.yourAnswer.length === 0);
-    ui.setHidden('pq-submitted', !submitted);
+    // Grids show their own "Saved" status (they autosave while you type).
+    ui.setHidden('pq-submitted', !submitted || question.answerKind === 'grid');
     ui.setText(
       'pq-submitted',
       question.answerKind === 'canvas'
@@ -148,6 +159,8 @@
       buildOptionsAnswer(area, question, snapshot.yourAnswer);
     } else if (question.answerKind === 'number') {
       buildNumberAnswer(area, question, snapshot.yourAnswer);
+    } else if (question.answerKind === 'grid') {
+      buildGridAnswer(area, question, snapshot.yourAnswer);
     } else if (question.answerKind === 'canvas') {
       buildCanvasAnswer(area, question);
     } else {
@@ -332,12 +345,129 @@
     }, Math.max(250, msLeft - 1200));
   }
 
+  /** Tear down the per-question answer widgets' timers (canvas or grid). */
   function clearCanvas() {
     if (canvas && typeof canvas.destroy === 'function') canvas.destroy();
     document.body.classList.remove('is-drawing');
     canvas = null;
     clearTimeout(autoSubmitTimer);
     autoSubmitTimer = null;
+    clearTimeout(gridSaveTimer);
+    gridSaveTimer = null;
+  }
+
+  /**
+   * 4x4 grid of text inputs. There's no "submit" step to forget: the grid
+   * saves itself a moment after you stop typing, once more just before time
+   * runs out, and there's an explicit "Save now" button for peace of mind.
+   * Enter jumps to the next cell. The status line shows what the server has.
+   */
+  function buildGridAnswer(area, question, existing) {
+    const LIMITS = Quiz.TEXT.LIMITS;
+    const grid = question.grid || { size: 4, columnLabels: [], rowLabels: [] };
+    const cellCount = grid.size * grid.size;
+    const hasLabels = grid.columnLabels.length > 0 || grid.rowLabels.length > 0;
+    const initial = Array.isArray(existing) ? existing : [];
+    const inputs = [];
+
+    const board = ui.buildGridBoard(grid, (index) => {
+      const input = el('input', {
+        className: 'input grid-cell grid-cell-input',
+        attrs: {
+          type: 'text',
+          maxlength: String(LIMITS.GRID_CELL_MAX),
+          autocomplete: 'off',
+          // Numbered cells only when there are no headings to go by.
+          placeholder: hasLabels ? '' : String(index + 1),
+          'aria-label': cellLabel(grid, index),
+          value: initial[index] || '',
+        },
+      });
+      input.addEventListener('input', scheduleSave);
+      input.addEventListener('keydown', (event) => {
+        if (event.key !== 'Enter') return;
+        event.preventDefault();
+        const next = inputs[index + 1];
+        if (next) next.focus();
+        else saveNow();
+      });
+      inputs[index] = input;
+      return input;
+    });
+
+    const status = el('p', { className: 'submitted-note grid-status' });
+    const saveButton = el('button', {
+      className: 'btn btn-primary btn-lg',
+      text: 'Save now',
+      attrs: { type: 'button' },
+    });
+    saveButton.addEventListener('click', saveNow);
+
+    area.appendChild(board);
+    area.appendChild(saveButton);
+    area.appendChild(status);
+    area.appendChild(
+      el('p', {
+        className: 'sub small center',
+        text: 'Your grid saves automatically while you type, and once more when time runs out.',
+      })
+    );
+
+    const values = () => inputs.map((input) => input.value.trim());
+    let lastSaved = JSON.stringify(
+      Array.from({ length: cellCount }, (_, i) => (initial[i] || '').trim())
+    );
+    setStatus(initial.some(Boolean) ? 'saved' : 'empty');
+
+    function setStatus(state) {
+      status.className = 'submitted-note grid-status' + (state === 'dirty' ? ' is-pending' : '');
+      status.textContent =
+        state === 'saved'
+          ? 'Saved ✓ — you can keep editing until time runs out.'
+          : state === 'dirty'
+          ? 'Saving…'
+          : '';
+    }
+
+    function scheduleSave() {
+      setStatus('dirty');
+      clearTimeout(gridSaveTimer);
+      gridSaveTimer = setTimeout(saveNow, 1200);
+    }
+
+    function saveNow() {
+      clearTimeout(gridSaveTimer);
+      const cells = values();
+      const json = JSON.stringify(cells);
+      if (json === lastSaved) {
+        setStatus(cells.some(Boolean) ? 'saved' : 'empty');
+        return;
+      }
+      Quiz.net.emit(
+        EVENTS.PLAYER_SUBMIT_ANSWER,
+        { questionId: question.id, value: cells },
+        (response) => {
+          if (!response || !response.ok) return; // error toast already shown
+          lastSaved = json;
+          // Only claim "saved" if nothing changed while the save was in flight.
+          if (JSON.stringify(values()) === json) setStatus(cells.some(Boolean) ? 'saved' : 'empty');
+        }
+      );
+    }
+
+    // Safety net: save whatever is there just before the server closes it.
+    clearTimeout(autoSubmitTimer);
+    const msLeft = question.endsAt - Quiz.net.now();
+    autoSubmitTimer = setTimeout(saveNow, Math.max(250, msLeft - 1200));
+  }
+
+  /** "Row 2, Capitals" style label for screen readers. */
+  function cellLabel(grid, index) {
+    const row = Math.floor(index / grid.size);
+    const col = index % grid.size;
+    const rowName = grid.rowLabels[row] || `Row ${row + 1}`;
+    const colName = grid.columnLabels[col] || `column ${col + 1}`;
+    return `${rowName}, ${colName}`;
   }
 
   function renderGuess(snapshot) {
@@ -463,6 +593,11 @@
     if (!result.answered) {
       verdict.textContent = 'No answer';
       verdict.className = 'verdict is-bad';
+    } else if (result.kind === 'grid') {
+      // "7 of 12 correct" rather than a plain right/wrong.
+      const filled = result.cells.filter(Boolean).length;
+      verdict.textContent = `${result.correctCount} of ${filled} correct`;
+      verdict.className = 'verdict ' + (result.correctCount > 0 ? 'is-good' : 'is-bad');
     } else if (result.correct) {
       verdict.textContent = 'Correct!';
       verdict.className = 'verdict is-good';
@@ -475,14 +610,46 @@
       result.pointsAwarded > 0 ? `+${result.pointsAwarded} points` : 'No points this round'
     );
 
-    ui.replaceChildren(
-      $('pr-detail'),
-      result.kind === 'drawing' ? drawingDetail(result) : autoDetail(result)
-    );
+    const detail =
+      result.kind === 'drawing'
+        ? drawingDetail(result)
+        : result.kind === 'grid'
+        ? gridDetail(result)
+        : autoDetail(result);
+    ui.replaceChildren($('pr-detail'), detail);
 
     ui.setText('pr-score', String(result.totalScore));
     ui.renderLeaderboard($('pr-scoreboard'), snapshot.scoreboard || [], snapshot.you.id);
     ui.showScreen('screen-player-results');
+  }
+
+  /** The player's own grid back, with the host's verdict on every cell. */
+  function gridDetail(result) {
+    const nodes = [el('p', { className: 'review-meta', text: 'Your grid' })];
+    nodes.push(
+      ui.buildGridBoard(result.grid, (index) => {
+        const text = result.cells[index] || '';
+        const correct = Boolean(result.marks[index]);
+        return el('span', {
+          className:
+            'grid-cell grid-cell-result' +
+            (!text ? ' is-empty' : correct ? ' is-correct' : ' is-wrong'),
+          text: text || '—',
+          attrs: { 'aria-label': `${text || 'empty'}: ${correct ? 'correct' : 'not correct'}` },
+        });
+      })
+    );
+    const per = result.grid ? result.grid.pointsPerCell : 0;
+    nodes.push(
+      el('p', {
+        className: 'sub small center',
+        text:
+          result.pointsOverride != null
+            ? `The host set your points for this grid to ${result.pointsAwarded}.`
+            : `${result.correctCount} correct × ${per} points`,
+      })
+    );
+    return nodes;
   }
 
   function autoDetail(result) {
@@ -565,12 +732,31 @@
     return nodes;
   }
 
+  /**
+   * "The host gave you +50 points" -- once per new manual change. The first
+   * snapshot after joining/reconnecting only records where we are, so old
+   * changes aren't announced again.
+   */
+  function announceAdjustment(adjustment) {
+    const id = adjustment ? adjustment.id : null;
+    if (seenAdjustmentId === undefined) {
+      seenAdjustmentId = id;
+      return;
+    }
+    if (id === null || id === seenAdjustmentId) return;
+    seenAdjustmentId = id;
+    const points = Math.abs(adjustment.amount) === 1 ? '1 point' : `${Math.abs(adjustment.amount)} points`;
+    if (adjustment.amount > 0) ui.toast(`The host gave you +${points}!`, { good: true });
+    else ui.toast(`The host took ${points} from you.`);
+  }
+
   /** Reset per-room caches so a new room re-renders from scratch. */
   function reset() {
     answerKey = null;
     guessKey = null;
     stealKey = null;
     stealSentFor = null;
+    seenAdjustmentId = undefined;
     clearCanvas();
   }
 

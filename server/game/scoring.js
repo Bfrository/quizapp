@@ -52,6 +52,22 @@ function scoreManualGrade({ question, grade }) {
 }
 
 /**
+ * Points for a host-graded 4x4 grid: correct cells x the question's
+ * `pointsPerCell`, unless the host typed an explicit total (`override`).
+ *
+ * @param {object} args
+ * @param {object} args.question
+ * @param {boolean[]} args.marks    per-cell verdicts, true = correct
+ * @param {number|null} [args.override] host's total, replaces the count
+ * @returns {number}
+ */
+function scoreGrid({ question, marks, override }) {
+  if (Number.isFinite(override)) return Math.max(0, Math.round(override));
+  const correct = (marks || []).filter(Boolean).length;
+  return correct * (Number(question.pointsPerCell) || 0);
+}
+
+/**
  * A question's BASE point value: what a correct answer is worth before any
  * speed/streak bonus. v1 has one flat value for every question; if questions
  * ever get their own `points` field, this is the place to read it.
@@ -117,6 +133,7 @@ function rankPlayers(players) {
 module.exports = {
   scoreAnswer,
   scoreManualGrade,
+  scoreGrid,
   basePointsFor,
   stealAmountFor,
   clampSteal,

@@ -28,6 +28,14 @@
     OPTIONS_MAX: 8,
     TIME_LIMIT_MIN_SECONDS: 5,
     TIME_LIMIT_MAX_SECONDS: 600,
+    // Largest single manual point change the host can make (either direction).
+    SCORE_ADJUST_MAX: 100000,
+    // 4x4 grid questions
+    GRID_SIZE: 4,
+    GRID_CELL_MAX: 60,
+    GRID_LABEL_MAX: 40,
+    GRID_POINTS_PER_CELL_DEFAULT: 25,
+    GRID_POINTS_PER_CELL_MAX: 1000,
   };
 
   /**

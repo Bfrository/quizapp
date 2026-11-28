@@ -213,6 +213,33 @@ textarea.input { resize: vertical; }
 .player-list .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .player-list .meta { color: var(--text-dim); font-size: .85rem; }
 
+/* --- host points editor (lobby) -------------------------------------------- */
+.card-title-row { justify-content: space-between; }
+.card-title-row .btn { text-transform: none; letter-spacing: 0; }
+.adjust-list .adjust-row { flex-wrap: wrap; }
+.adjust-score { min-width: 4.5rem; text-align: right; font-variant-numeric: tabular-nums; }
+.adjust-buttons { display: flex; gap: .35rem; }
+/* 44px tall: these get tapped a lot, often on a phone or tablet. */
+.adjust-btn { min-width: 3.4rem; min-height: 44px; font-variant-numeric: tabular-nums; }
+.adjust-custom {
+  flex-wrap: wrap; padding: .5rem .6rem !important;
+  background: var(--bg-card-2); border-radius: 10px; border-bottom: none !important;
+  margin-bottom: .35rem;
+}
+.adjust-custom .input { flex: 1; min-width: 6rem; max-width: 9rem; }
+.adjust-custom .btn { min-height: 44px; }
+.adjust-error { width: 100%; margin: 0; }
+.adjust-error:empty { display: none; }
+/* Score flashes green/red after each change so repeated taps are visible. */
+.adjust-score.is-up { animation: bump-up 700ms ease-out; }
+.adjust-score.is-down { animation: bump-down 700ms ease-out; }
+@keyframes bump-up { 0% { color: var(--good); transform: scale(1.25); } 100% { color: var(--text-dim); transform: none; } }
+@keyframes bump-down { 0% { color: var(--bad); transform: scale(1.25); } 100% { color: var(--text-dim); transform: none; } }
+/* Narrow screens: buttons drop under the name instead of squashing it. */
+@media (max-width: 30rem) {
+  .adjust-buttons { width: 100%; justify-content: flex-end; }
+}
+
 .dot { width: .55rem; height: .55rem; border-radius: 50%; background: var(--good); flex: none; }
 .dot.is-off { background: var(--text-dim); }
 .tick { font-weight: 700; }
@@ -447,6 +474,70 @@ body.is-drawing .secret-word { margin: .1rem 0 .5rem; }
   background: #fff; border-radius: var(--radius);
 }
 
+/* --- 4x4 grid questions ----------------------------------------------------- */
+/* Builder: four heading inputs side by side (two per row on phones). */
+.grid-label-inputs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .4rem; margin: .35rem 0 .85rem; }
+@media (max-width: 30rem) { .grid-label-inputs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* The board (player input, host grading, results): optional headings + 4x4. */
+.grid-board {
+  display: grid; gap: 6px; margin-bottom: .75rem;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.grid-board.has-row-labels { grid-template-columns: minmax(2.75rem, .7fr) repeat(4, minmax(0, 1fr)); }
+.grid-heading {
+  color: var(--text-dim); font-size: .8rem; font-weight: 700;
+  display: flex; align-items: flex-end; justify-content: center; text-align: center;
+  overflow-wrap: anywhere; padding: 0 .15rem .15rem;
+}
+.grid-heading-row { align-items: center; justify-content: flex-start; text-align: left; }
+.grid-cell {
+  min-width: 0; min-height: 44px; border-radius: 10px;
+  /* Break between words; only split a word that can't fit on its own. */
+  overflow-wrap: break-word; hyphens: auto;
+  text-align: center; font-size: .95rem; line-height: 1.2;
+}
+/* Player input: compact padding so four fit across a phone. 16px font keeps
+   iOS from zooming in on focus. */
+.grid-cell-input { padding: .6rem .3rem; font-size: 1rem; border-radius: 10px; }
+.grid-cell-input::placeholder { color: var(--line); font-weight: 700; }
+.grid-status { min-height: 1.4em; margin: .5rem 0 0; }
+.grid-status.is-pending { color: var(--text-dim); }
+
+/* Host grading: each cell is a toggle. Green = correct. */
+.grid-cell-grade {
+  position: relative;
+  padding: .45rem .3rem; cursor: pointer; font-size: .9rem;
+  background: var(--bg-card-2); color: var(--text); border: 2px solid var(--line);
+  transition: background-color 80ms ease, border-color 80ms ease;
+}
+.grid-cell-grade:hover:not(:disabled) { border-color: var(--accent-2); }
+.grid-cell-grade.is-correct { background: rgba(34, 197, 94, .22); border-color: var(--good); }
+/* Corner badge, so the tick never takes width from the answer text. */
+.grid-cell-grade.is-correct::after {
+  content: '✓'; position: absolute; top: -7px; right: -6px;
+  width: 18px; height: 18px; border-radius: 50%;
+  background: var(--good); color: #052e14; font-size: .7rem; font-weight: 900;
+  display: flex; align-items: center; justify-content: center;
+}
+/* Grid cards need more room than drawing cards. */
+.review-list.is-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 25rem), 1fr)); }
+.grid-cell-grade.is-empty { color: var(--text-dim); cursor: default; opacity: .55; }
+.grid-card-head { margin-bottom: .6rem; gap: .5rem; flex-wrap: wrap; }
+.grid-summary { color: var(--text-dim); font-size: .9rem; font-variant-numeric: tabular-nums; }
+.grid-card-actions { gap: .4rem; }
+.grid-override-label { margin: 0 0 0 auto; }
+.grid-override { max-width: 6.5rem; padding: .45rem .6rem; }
+
+/* Player results: their grid with the host's verdicts. */
+.grid-cell-result {
+  display: flex; align-items: center; justify-content: center;
+  padding: .45rem .3rem; border: 2px solid var(--line); background: var(--bg-card-2);
+}
+.grid-cell-result.is-correct { background: rgba(34, 197, 94, .22); border-color: var(--good); }
+.grid-cell-result.is-wrong { color: var(--text-dim); text-decoration: line-through; text-decoration-color: var(--bad); }
+.grid-cell-result.is-empty { color: var(--text-dim); opacity: .55; }
+
 /* --- host review cards ----------------------------------------------------- */
 .review-list { display: grid; gap: 1rem; grid-template-columns: 1fr; }
 @media (min-width: 48rem) {
@@ -485,3 +576,4 @@ body.is-drawing .secret-word { margin: .1rem 0 .5rem; }
   font-size: .9rem;
 }
 .toast[hidden] { display: none; }
+.toast.is-good { background: var(--good); color: #052e14; font-weight: 600; }

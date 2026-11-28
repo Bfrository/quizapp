@@ -24,7 +24,19 @@
 
   let renderedQr = null; // avoid re-decoding the same QR image every snapshot
   let reviewSignature = null; // avoid rebuilding grading cards the host is using
+  let gridSignature = null; // same idea for grid grading cards
+  let gridMarks = new Map(); // playerId -> latest marks the host has seen/sent
+  let gridPending = new Map(); // playerId -> grade messages awaiting the server ack
+  let lastGridSnapshot = null;
   let lobbyPlayerCount = 0; // for the "close room?" confirmation
+
+  // Points editor (lobby). Rebuilt only when its structure changes, so a
+  // half-typed custom amount survives other players' snapshots.
+  const ADJUST_STEP = 50;
+  let adjustOpen = false;
+  let customOpenFor = null; // player id whose custom-amount row is open
+  let adjustSignature = null;
+  let lobbyPlayers = [];
 
   // ==========================================================================
   // one-time wiring
@@ -59,6 +71,11 @@
     $('btn-end-quiz').addEventListener('click', () => Quiz.net.emit(EVENTS.HOST_END_QUIZ));
     $('btn-end-quiz-lobby').addEventListener('click', () => Quiz.net.emit(EVENTS.HOST_END_QUIZ));
     $('btn-close-room').addEventListener('click', closeRoom);
+    $('btn-adjust-points').addEventListener('click', () => {
+      adjustOpen = !adjustOpen;
+      customOpenFor = null;
+      renderPlayersCard(lobbyPlayers);
+    });
   }
 
   /**
@@ -149,6 +166,11 @@
       }));
     } else if (type === TYPES.NUMBER) {
       draft.correctAnswer = $('q-number-answer').value;
+    } else if (type === TYPES.GRID) {
+      const values = (id) => Array.from($(id).querySelectorAll('input')).map((i) => i.value);
+      draft.columnLabels = values('q-grid-columns');
+      draft.rowLabels = values('q-grid-rows');
+      draft.pointsPerCell = $('q-grid-points').value;
     } else if (type === TYPES.DRAWING) {
       draft.guessTimeLimitSeconds = Number($('q-guess-time').value);
     }
@@ -214,6 +236,10 @@
     $('q-prompt').value = '';
     $('q-correct-answer').value = '';
     $('q-number-answer').value = '';
+    // Grid headings belong to one question; points per cell usually repeats.
+    document.querySelectorAll('#q-grid-columns input, #q-grid-rows input').forEach((input) => {
+      input.value = '';
+    });
     updateNumberPreview();
     $('q-options').textContent = '';
     addOptionRow();
@@ -268,7 +294,8 @@
       renderedQr = snapshot.qrDataUrl;
     }
 
-    renderPlayerList(snapshot.players);
+    lobbyPlayers = snapshot.players;
+    renderPlayersCard(snapshot.players);
     ui.setText('host-player-count', String(snapshot.players.length));
 
     const asked = snapshot.totalQuestions;
@@ -280,6 +307,161 @@
     // Before any question: nothing to score, so offer closing instead.
     ui.setHidden('btn-close-room', asked !== 0);
     lobbyPlayerCount = snapshot.players.length;
+  }
+
+  /** Players card: the plain list, or the points editor when "± Points" is open. */
+  function renderPlayersCard(players) {
+    const hasPlayers = players.length > 0;
+    if (!hasPlayers) adjustOpen = false;
+    const button = $('btn-adjust-points');
+    button.hidden = !hasPlayers;
+    button.textContent = adjustOpen ? 'Done' : '± Points';
+    button.setAttribute('aria-expanded', adjustOpen ? 'true' : 'false');
+
+    ui.setHidden('host-player-list', adjustOpen);
+    ui.setHidden('host-adjust-list', !adjustOpen);
+    if (adjustOpen) renderAdjustList(players);
+    else renderPlayerList(players);
+  }
+
+  /**
+   * One row per player: name, score, −50 / +50 and "Custom" (opens a row for
+   * any amount, added or subtracted). The list is rebuilt only when the set of
+   * players or the open custom row changes; scores update in place.
+   */
+  function renderAdjustList(players) {
+    const list = $('host-adjust-list');
+    const signature = JSON.stringify([players.map((p) => [p.id, p.name]), customOpenFor]);
+    if (signature !== adjustSignature) {
+      adjustSignature = signature;
+      const rows = [];
+      players.forEach((player) => {
+        rows.push(adjustRow(player));
+        if (customOpenFor === player.id) rows.push(customRow(player));
+      });
+      ui.replaceChildren(list, rows);
+    }
+    // Live bits, without touching anything the host might be typing in.
+    players.forEach((player) => {
+      const row = list.querySelector(`.adjust-row[data-id="${CSS.escape(player.id)}"]`);
+      if (!row) return;
+      row.querySelector('.dot').classList.toggle('is-off', !player.connected);
+      row.querySelector('.adjust-score').textContent = `${player.score} pts`;
+    });
+  }
+
+  function adjustRow(player) {
+    const minus = el('button', {
+      className: 'btn btn-ghost btn-sm adjust-btn',
+      text: `−${ADJUST_STEP}`,
+      attrs: { type: 'button', 'aria-label': `Take ${ADJUST_STEP} points from ${player.name}` },
+    });
+    const plus = el('button', {
+      className: 'btn btn-ghost btn-sm adjust-btn',
+      text: `+${ADJUST_STEP}`,
+      attrs: { type: 'button', 'aria-label': `Give ${player.name} ${ADJUST_STEP} points` },
+    });
+    const custom = el('button', {
+      className: 'btn btn-ghost btn-sm adjust-btn' + (customOpenFor === player.id ? ' is-selected' : ''),
+      text: 'Custom',
+      attrs: {
+        type: 'button',
+        'aria-label': `Custom amount for ${player.name}`,
+        'aria-expanded': customOpenFor === player.id ? 'true' : 'false',
+      },
+    });
+    minus.addEventListener('click', () => sendAdjustment(player.id, -ADJUST_STEP));
+    plus.addEventListener('click', () => sendAdjustment(player.id, ADJUST_STEP));
+    custom.addEventListener('click', () => {
+      customOpenFor = customOpenFor === player.id ? null : player.id;
+      renderAdjustList(lobbyPlayers);
+      const input = $('host-adjust-list').querySelector('.adjust-custom input');
+      if (input) input.focus();
+    });
+
+    return el('li', { className: 'adjust-row', attrs: { 'data-id': player.id } }, [
+      el('span', { className: 'dot' + (player.connected ? '' : ' is-off') }),
+      el('span', { className: 'name', text: player.name }),
+      el('span', { className: 'meta adjust-score', text: `${player.score} pts` }),
+      el('span', { className: 'adjust-buttons' }, [minus, plus, custom]),
+    ]);
+  }
+
+  function customRow(player) {
+    const max = Quiz.TEXT.LIMITS.SCORE_ADJUST_MAX;
+    const input = el('input', {
+      className: 'input input-num',
+      attrs: {
+        type: 'number',
+        inputmode: 'numeric',
+        min: '1',
+        max: String(max),
+        step: '1',
+        placeholder: 'Points',
+        'aria-label': `Points to add or take for ${player.name}`,
+      },
+    });
+    const error = el('span', { className: 'sub small is-bad adjust-error' });
+    function amount() {
+      const n = Number(input.value);
+      if (!Number.isInteger(n) || n <= 0 || n > max) {
+        error.textContent = `Enter a whole number from 1 to ${max}.`;
+        input.focus();
+        return null;
+      }
+      error.textContent = '';
+      return n;
+    }
+    const add = el('button', {
+      className: 'btn btn-good btn-sm',
+      text: 'Add',
+      attrs: { type: 'button' },
+    });
+    const subtract = el('button', {
+      className: 'btn btn-bad btn-sm',
+      text: 'Subtract',
+      attrs: { type: 'button' },
+    });
+    function submit(sign) {
+      const n = amount();
+      if (n === null) return;
+      sendAdjustment(player.id, sign * n, () => {
+        customOpenFor = null;
+        renderAdjustList(lobbyPlayers);
+      });
+    }
+    add.addEventListener('click', () => submit(1));
+    subtract.addEventListener('click', () => submit(-1));
+    // Enter in the field means "Add".
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        submit(1);
+      }
+    });
+
+    return el('li', { className: 'adjust-custom' }, [
+      el('span', { className: 'sub small', text: `${player.name}:` }),
+      input,
+      add,
+      subtract,
+      error,
+    ]);
+  }
+
+  /** Send one change; flash the player's score so repeated taps are visible. */
+  function sendAdjustment(playerId, amount, onDone) {
+    Quiz.net.emit(EVENTS.HOST_ADJUST_SCORE, { playerId, amount }, (response) => {
+      if (!response || !response.ok) return; // the error toast is already shown
+      const row = $('host-adjust-list').querySelector(`.adjust-row[data-id="${CSS.escape(playerId)}"]`);
+      if (row) {
+        const score = row.querySelector('.adjust-score');
+        score.classList.remove('is-up', 'is-down');
+        void score.offsetWidth; // restart the animation on repeated taps
+        score.classList.add(amount > 0 ? 'is-up' : 'is-down');
+      }
+      if (onDone) onDone();
+    });
   }
 
   function renderPlayerList(players) {
@@ -379,6 +561,19 @@
    * unrelated snapshot (e.g. another player reconnecting).
    */
   function renderReview(snapshot) {
+    if (snapshot.question && snapshot.question.answerKind === 'grid') {
+      renderGridReview(snapshot);
+      return;
+    }
+    gridSignature = null;
+    $('review-list').classList.remove('is-grid');
+    ui.setText('review-title', 'Grade the guesses');
+    ui.setText(
+      'review-help',
+      'Each card shows a drawing, the word it was meant to be, and what the guesser said. ' +
+        'Mark each one right or wrong — this is the only scoring for drawing questions.'
+    );
+
     const items = (snapshot.live && snapshot.live.reviewItems) || [];
     const ungraded = (snapshot.live && snapshot.live.ungradedCount) || 0;
     ui.setText(
@@ -406,6 +601,193 @@
     }
 
     ui.replaceChildren(container, items.map(reviewCard));
+  }
+
+  // --------------------------------------------------------------------------
+  // 4x4 grid grading
+  // --------------------------------------------------------------------------
+
+  /**
+   * One card per player: their 16 answers as buttons the host taps to mark
+   * correct, a running "N correct × P = total" line, "All"/"None" shortcuts
+   * and an optional total override. Cards are built once per question; later
+   * snapshots only update marks/totals in place, so taps feel instant and a
+   * half-typed override survives other activity.
+   */
+  function renderGridReview(snapshot) {
+    lastGridSnapshot = snapshot;
+    reviewSignature = null; // the drawing cache doesn't apply here
+    const question = snapshot.question;
+    const reviews = (snapshot.live && snapshot.live.gridReviews) || [];
+    const per = question.grid ? question.grid.pointsPerCell : 0;
+
+    ui.setText('review-title', 'Grade the grids');
+    ui.setText(
+      'review-help',
+      `Tap every correct answer (it turns green). Each correct cell is worth ${per} points — ` +
+        'or type a total to override. Unticked cells count as wrong.'
+    );
+    ui.setText('review-remaining', reviews.length === 1 ? '1 grid' : `${reviews.length} grids`);
+
+    const container = $('review-list');
+    container.classList.add('is-grid');
+    const signature = JSON.stringify([question.id, reviews.map((r) => [r.playerId, r.cells])]);
+    if (signature !== gridSignature) {
+      gridSignature = signature;
+      gridMarks = new Map();
+      if (reviews.length === 0) {
+        ui.replaceChildren(container, [
+          el('div', { className: 'card' }, [
+            el('p', { className: 'sub', text: 'Nobody filled in the grid. Show the results to move on.' }),
+          ]),
+        ]);
+        return;
+      }
+      ui.replaceChildren(container, reviews.map((review) => gridCard(question, review)));
+    }
+    reviews.forEach((review) => updateGridCard(question, review));
+  }
+
+  function gridCardFor(playerId) {
+    return $('review-list').querySelector(`.grid-card[data-player="${CSS.escape(playerId)}"]`);
+  }
+
+  function gridCard(question, review) {
+    const card = el('div', { className: 'review-card grid-card', attrs: { 'data-player': review.playerId } });
+    const summary = el('span', { className: 'grid-summary' });
+    card.appendChild(
+      el('div', { className: 'row row-between grid-card-head' }, [
+        el('strong', { text: review.playerName }),
+        summary,
+      ])
+    );
+
+    card.appendChild(
+      ui.buildGridBoard(question.grid, (index) => {
+        const text = review.cells[index] || '';
+        const button = el('button', {
+          className: 'grid-cell grid-cell-grade',
+          text: text || '—',
+          attrs: { type: 'button', 'data-index': String(index), 'aria-pressed': 'false' },
+        });
+        if (!text) {
+          button.disabled = true;
+          button.classList.add('is-empty');
+        } else {
+          button.addEventListener('click', () => toggleGridCell(review.playerId, index));
+        }
+        return button;
+      })
+    );
+
+    const allButton = el('button', { className: 'btn btn-ghost btn-sm', text: 'All correct', attrs: { type: 'button' } });
+    const noneButton = el('button', { className: 'btn btn-ghost btn-sm', text: 'None', attrs: { type: 'button' } });
+    allButton.addEventListener('click', () =>
+      sendGridMarks(review.playerId, review.cells.map((cell) => Boolean(cell)))
+    );
+    noneButton.addEventListener('click', () =>
+      sendGridMarks(review.playerId, review.cells.map(() => false))
+    );
+
+    const override = el('input', {
+      className: 'input input-num grid-override',
+      attrs: {
+        type: 'number',
+        min: '0',
+        step: '1',
+        placeholder: 'auto',
+        'aria-label': `Override total points for ${review.playerName}`,
+      },
+    });
+    override.addEventListener('change', () => {
+      const raw = override.value.trim();
+      const points = raw === '' ? null : Number(raw);
+      if (points !== null && (!Number.isInteger(points) || points < 0)) {
+        ui.toast('Points must be a whole number, 0 or more.');
+        return;
+      }
+      sendGridMarks(review.playerId, currentMarks(review.playerId), points);
+    });
+
+    card.appendChild(
+      el('div', { className: 'row row-wrap grid-card-actions' }, [
+        allButton,
+        noneButton,
+        el('span', { className: 'sub small grid-override-label', text: 'Total override:' }),
+        override,
+      ])
+    );
+    return card;
+  }
+
+  /** Paint marks + totals from the latest snapshot (or optimistic local state). */
+  function updateGridCard(question, review) {
+    const card = gridCardFor(review.playerId);
+    if (!card) return;
+    // While grades for this player are still in flight, this snapshot is
+    // older than what the host sees; adopting it would undo the newer taps
+    // (and the next tap would send the stale set). The last ack re-renders.
+    if ((gridPending.get(review.playerId) || 0) > 0) return;
+    gridMarks.set(review.playerId, review.marks.slice());
+    paintGridMarks(card, review.marks);
+
+    const per = question.grid ? question.grid.pointsPerCell : 0;
+    card.querySelector('.grid-summary').textContent =
+      review.pointsOverride != null
+        ? `${review.correctCount} correct · override = ${review.pointsAwarded} pts`
+        : `${review.correctCount} correct × ${per} = ${review.pointsAwarded} pts`;
+
+    const override = card.querySelector('.grid-override');
+    if (document.activeElement !== override) {
+      override.value = review.pointsOverride == null ? '' : String(review.pointsOverride);
+    }
+  }
+
+  function paintGridMarks(card, marks) {
+    card.querySelectorAll('.grid-cell-grade').forEach((button) => {
+      const on = Boolean(marks[Number(button.dataset.index)]);
+      button.classList.toggle('is-correct', on);
+      button.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+
+  function currentMarks(playerId) {
+    return (gridMarks.get(playerId) || new Array(16).fill(false)).slice();
+  }
+
+  function toggleGridCell(playerId, index) {
+    const marks = currentMarks(playerId);
+    marks[index] = !marks[index];
+    sendGridMarks(playerId, marks);
+  }
+
+  /**
+   * Always sends the complete set of marks (never a toggle), so the server
+   * state matches exactly what the host sees. Painted immediately; the next
+   * snapshot confirms it.
+   */
+  function sendGridMarks(playerId, marks, points) {
+    gridMarks.set(playerId, marks.slice());
+    const card = gridCardFor(playerId);
+    if (card) paintGridMarks(card, marks);
+    const payload = { playerId, marks };
+    if (points !== undefined) payload.points = points;
+    gridPending.set(playerId, (gridPending.get(playerId) || 0) + 1);
+    let settled = false;
+    function settle() {
+      if (settled) return;
+      settled = true;
+      const left = Math.max(0, (gridPending.get(playerId) || 1) - 1);
+      gridPending.set(playerId, left);
+      // All caught up: the server's state now matches the host's taps, so
+      // repaint from the newest snapshot (totals, override field).
+      if (left === 0 && lastGridSnapshot && lastGridSnapshot.phase === PHASES.HOST_REVIEW) {
+        renderGridReview(lastGridSnapshot);
+      }
+    }
+    Quiz.net.emit(EVENTS.HOST_GRADE_GRID, payload, settle);
+    // No ack (e.g. the connection dropped): stop holding back snapshots.
+    setTimeout(settle, 5000);
   }
 
   function reviewCard(item) {
@@ -513,6 +895,14 @@
   function reset() {
     renderedQr = null;
     reviewSignature = null;
+    adjustOpen = false;
+    customOpenFor = null;
+    adjustSignature = null;
+    lobbyPlayers = [];
+    gridSignature = null;
+    gridMarks = new Map();
+    gridPending = new Map();
+    lastGridSnapshot = null;
   }
 
   Quiz.host = { init, render, reset };

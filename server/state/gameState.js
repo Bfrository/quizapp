@@ -107,7 +107,26 @@ function scheduleRoomTimer(code, runAt, fn) {
 function recomputeScores(room) {
   for (const player of roomModel.playerList(room)) player.score = 0;
 
-  for (const question of room.questions) {
+  // Host's manual adjustments, replayed in time order between the questions
+  // they were made between (they can affect how much a later steal takes).
+  // Rooms created before this feature have no `adjustments` array.
+  const adjustments = room.adjustments || [];
+  let nextAdjustment = 0;
+  function applyAdjustmentsUpTo(questionCount) {
+    while (
+      nextAdjustment < adjustments.length &&
+      adjustments[nextAdjustment].afterQuestions <= questionCount
+    ) {
+      const adjustment = adjustments[nextAdjustment];
+      const player = room.players[adjustment.playerId];
+      // Same floor as steals: a score never goes below 0.
+      if (player) player.score = Math.max(0, player.score + adjustment.amount);
+      nextAdjustment += 1;
+    }
+  }
+
+  room.questions.forEach((question, index) => {
+    applyAdjustmentsUpTo(index);
     for (const [playerId, answer] of Object.entries(question.answers)) {
       const player = room.players[playerId];
       if (player) player.score += answer.pointsAwarded || 0;
@@ -131,7 +150,8 @@ function recomputeScores(room) {
         winner.score += taken;
       }
     }
-  }
+  });
+  applyAdjustmentsUpTo(room.questions.length);
 }
 
 /** Make a display name unique within the room by suffixing " (2)", " (3)", ... */
@@ -388,6 +408,25 @@ function lockQuestion(room, { auto = false } = {}) {
     return { ok: true, phase: room.phase };
   }
 
+  // Host-graded answers (4x4 grids): straight to the host's review screen.
+  // Every cell starts unmarked (= not correct, 0 points) until the host ticks it.
+  if (def && !def.autoGraded) {
+    if (Object.keys(question.answers).length === 0) {
+      // Nobody filled anything in -- nothing to grade.
+      return finishQuestion(room, question);
+    }
+    for (const answer of Object.values(question.answers)) {
+      answer.marks = new Array(LIMITS.GRID_SIZE * LIMITS.GRID_SIZE).fill(false);
+      answer.pointsOverride = null;
+      answer.pointsAwarded = 0;
+      answer.correct = null;
+    }
+    room.phase = PHASES.HOST_REVIEW;
+    recomputeScores(room);
+    changed(room);
+    return { ok: true, phase: room.phase };
+  }
+
   // Auto-graded: grade every submitted answer, then show results.
   for (const [playerId, answer] of Object.entries(question.answers)) {
     const player = room.players[playerId];
@@ -580,8 +619,72 @@ function revealResults(room) {
       guess.pointsAwarded = 0;
     }
   }
+  // Grids: unticked cells simply stay "not correct"; settle the summary flag.
+  if (question.type === QUESTION_TYPES.GRID) {
+    for (const answer of Object.values(question.answers)) finalizeGridAnswer(question, answer);
+  }
   recomputeScores(room);
   return finishQuestion(room, question);
+}
+
+// ---------------------------------------------------------------------------
+// 4x4 grid grading (host)
+// ---------------------------------------------------------------------------
+
+/** Recompute one grid answer's points + summary flag from its marks/override. */
+function finalizeGridAnswer(question, answer) {
+  const marks = Array.isArray(answer.marks) ? answer.marks : [];
+  answer.pointsAwarded = scoring.scoreGrid({
+    question,
+    marks,
+    override: answer.pointsOverride,
+  });
+  // "Correct" for the summary = at least one correct cell (or bonus points).
+  answer.correct = marks.some(Boolean) || answer.pointsAwarded > 0;
+}
+
+/**
+ * Host grades one player's grid. The client always sends the COMPLETE set of
+ * 16 marks (not a toggle), so a double tap or a re-sent message can't flip a
+ * cell the wrong way. `points`: a number overrides the total; null/'' clears
+ * the override (back to correct cells x points per cell); omitted = keep.
+ * Allowed during review and again on the results screen (re-grading
+ * recomputes scores from scratch, like drawing grades).
+ */
+function gradeGrid(room, { playerId, marks, points }) {
+  if (room.phase !== PHASES.HOST_REVIEW && room.phase !== PHASES.QUESTION_RESULTS) {
+    return fail('bad_phase', 'There is nothing to grade right now.');
+  }
+  const question = roomModel.currentQuestion(room);
+  if (!question || question.type !== QUESTION_TYPES.GRID) {
+    return fail('wrong_type', 'This question is not a grid.');
+  }
+  const answer = question.answers[playerId];
+  if (!answer) return fail('no_answer', 'That player did not fill in the grid.');
+
+  const cellCount = LIMITS.GRID_SIZE * LIMITS.GRID_SIZE;
+  if (!Array.isArray(marks) || marks.length !== cellCount) {
+    return fail('bad_marks', 'Could not read those marks.');
+  }
+  const cells = Array.isArray(answer.value) ? answer.value : [];
+  // An empty cell can't be correct, whatever the client says.
+  answer.marks = marks.map((mark, i) => mark === true && Boolean(cells[i]));
+
+  if (points === null || points === '') {
+    answer.pointsOverride = null;
+  } else if (points !== undefined) {
+    const n = Number(points);
+    if (!Number.isInteger(n) || n < 0 || n > LIMITS.SCORE_ADJUST_MAX) {
+      return fail('bad_points', `Points must be a whole number from 0 to ${LIMITS.SCORE_ADJUST_MAX}.`);
+    }
+    answer.pointsOverride = n;
+  }
+  answer.gradedAt = Date.now();
+  finalizeGridAnswer(question, answer);
+
+  recomputeScores(room);
+  changed(room);
+  return { ok: true, pointsAwarded: answer.pointsAwarded };
 }
 
 /** Shared tail of every "question is over" path. */
@@ -622,6 +725,47 @@ function endQuiz(room) {
   room.phase = PHASES.FINISHED;
   changed(room);
   return { ok: true, phase: room.phase };
+}
+
+// ---------------------------------------------------------------------------
+// host: manual score adjustments
+// ---------------------------------------------------------------------------
+
+/**
+ * The host adds (amount > 0) or removes (amount < 0) points by hand, while
+ * choosing the next question. Recorded as an Adjustment (see room.js) and
+ * folded in by recomputeScores, like every other source of points. A score
+ * never goes below 0: taking 50 from a player on 20 leaves them on 0.
+ *
+ * @returns {{ok: true, score: number}|{ok: false, error: object}}
+ */
+function adjustScore(room, { playerId, amount }) {
+  if (room.phase !== PHASES.LOBBY) {
+    return fail('bad_phase', 'You can change points while choosing the next question.');
+  }
+  const player = room.players[playerId];
+  if (!player) return fail('no_player', 'That player is not in this room.');
+
+  const n = Number(amount);
+  if (!Number.isInteger(n) || n === 0) {
+    return fail('bad_amount', 'Enter a whole number of points, like 50 or 120.');
+  }
+  if (Math.abs(n) > LIMITS.SCORE_ADJUST_MAX) {
+    return fail('bad_amount', `At most ${LIMITS.SCORE_ADJUST_MAX} points at a time.`);
+  }
+
+  if (!Array.isArray(room.adjustments)) room.adjustments = [];
+  const last = room.adjustments[room.adjustments.length - 1];
+  room.adjustments.push({
+    id: last ? last.id + 1 : 1,
+    playerId,
+    amount: n,
+    afterQuestions: room.questions.length,
+    at: Date.now(),
+  });
+  recomputeScores(room);
+  changed(room);
+  return { ok: true, score: player.score };
 }
 
 // ---------------------------------------------------------------------------
@@ -675,6 +819,15 @@ function sanitizeAnswerValue(question, value) {
     const selected = list.map((id) => String(id)).filter((id) => validIds.has(id));
     // Single-correct-answer questions must not accept a multi-select payload.
     return question.allowMultiple ? Array.from(new Set(selected)) : selected.slice(0, 1);
+  }
+  if (question.type === QUESTION_TYPES.GRID) {
+    // Always exactly 16 trimmed strings, row by row ('' = empty cell).
+    const list = Array.isArray(value) ? value : [];
+    const cells = [];
+    for (let i = 0; i < LIMITS.GRID_SIZE * LIMITS.GRID_SIZE; i += 1) {
+      cells.push(cleanText(list[i], LIMITS.GRID_CELL_MAX));
+    }
+    return cells;
   }
   return cleanText(value, LIMITS.ANSWER_MAX);
 }
@@ -797,8 +950,10 @@ module.exports = {
   lockGuessing,
   gradeGuess,
   revealResults,
+  gradeGrid,
   nextQuestion,
   endQuiz,
+  adjustScore,
   // submissions
   submitAnswer,
   submitDrawing,

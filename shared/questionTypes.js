@@ -32,6 +32,7 @@
     SINGLE_ANSWER: 'single_answer',
     MULTI_SELECT: 'multi_select',
     NUMBER: 'number',
+    GRID: 'grid',
     DRAWING: 'drawing',
   };
 
@@ -150,6 +151,50 @@
                 max: range.max,
               }
             : { correctAnswer },
+        };
+      },
+    },
+
+    [QUESTION_TYPES.GRID]: {
+      id: QUESTION_TYPES.GRID,
+      label: '4×4 grid (you grade)',
+      description:
+        'Players fill a 4×4 grid with text answers. There is no answer key: on the review screen you tick each correct cell, and players get points per correct cell.',
+      autoGraded: false, // -> HOST_REVIEW, graded cell by cell by the host
+      hasGuessPhase: false,
+      answerKind: 'grid',
+      supportsSteal: false, // no single "first correct answer" to reward
+      validateDraft(draft) {
+        const errors = [];
+        const size = LIMITS.GRID_SIZE;
+        const labels = (list) => {
+          const raw = Array.isArray(list) ? list : [];
+          const cleaned = [];
+          for (let i = 0; i < size; i += 1) cleaned.push(cleanText(raw[i], LIMITS.GRID_LABEL_MAX));
+          // All blank = no labels at all (a plain numbered grid).
+          return cleaned.some(Boolean) ? cleaned : [];
+        };
+
+        const rawPoints = draft.pointsPerCell;
+        const pointsPerCell =
+          rawPoints == null || rawPoints === ''
+            ? LIMITS.GRID_POINTS_PER_CELL_DEFAULT
+            : Number(rawPoints);
+        if (
+          !Number.isInteger(pointsPerCell) ||
+          pointsPerCell < 0 ||
+          pointsPerCell > LIMITS.GRID_POINTS_PER_CELL_MAX
+        ) {
+          errors.push(`Points per correct cell must be a whole number from 0 to ${LIMITS.GRID_POINTS_PER_CELL_MAX}.`);
+        }
+
+        return {
+          errors,
+          data: {
+            columnLabels: labels(draft.columnLabels),
+            rowLabels: labels(draft.rowLabels),
+            pointsPerCell,
+          },
         };
       },
     },

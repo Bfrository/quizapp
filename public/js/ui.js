@@ -66,10 +66,14 @@
   }
 
   let toastTimer = null;
-  /** Transient message, bottom of the screen. */
-  function toast(message) {
+  /**
+   * Transient message, bottom of the screen. Red by default (most toasts are
+   * errors); pass `{ good: true }` for good news.
+   */
+  function toast(message, options) {
     const node = $('toast');
     node.textContent = message;
+    node.classList.toggle('is-good', Boolean(options && options.good));
     node.hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
@@ -199,8 +203,46 @@
     }
   }
 
+  /**
+   * Lay out a 4x4 grid question (player input, host grading, results) with
+   * its optional column/row headings. `renderCell(index)` returns the node for
+   * cell 0..15 (row by row). Pure layout -- all behaviour lives in the caller.
+   *
+   * @param {{size: number, columnLabels: string[], rowLabels: string[]}} grid
+   * @param {(index: number) => Node} renderCell
+   * @returns {HTMLElement}
+   */
+  function buildGridBoard(grid, renderCell) {
+    const size = (grid && grid.size) || 4;
+    const columns = (grid && grid.columnLabels) || [];
+    const rows = (grid && grid.rowLabels) || [];
+    const hasRowLabels = rows.length > 0;
+    const board = el('div', {
+      className: 'grid-board' + (hasRowLabels ? ' has-row-labels' : ''),
+      attrs: { role: 'table' },
+    });
+    if (columns.length > 0) {
+      if (hasRowLabels) board.appendChild(el('span', { className: 'grid-corner' }));
+      for (let c = 0; c < size; c += 1) {
+        board.appendChild(
+          el('span', { className: 'grid-heading grid-heading-col', text: columns[c] || '', attrs: { role: 'columnheader' } })
+        );
+      }
+    }
+    for (let r = 0; r < size; r += 1) {
+      if (hasRowLabels) {
+        board.appendChild(
+          el('span', { className: 'grid-heading grid-heading-row', text: rows[r] || '', attrs: { role: 'rowheader' } })
+        );
+      }
+      for (let c = 0; c < size; c += 1) board.appendChild(renderCell(r * size + c));
+    }
+    return board;
+  }
+
   Quiz.ui = {
     describeSteal,
+    buildGridBoard,
     $,
     el,
     replaceChildren,

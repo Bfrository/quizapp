@@ -97,6 +97,11 @@ simulating a crowd on one machine.
 4. **Feedback:** each player sees correct/incorrect, the right answer, points gained and
    their running total. The host sees who answered what, plus the scoreboard.
    → **Next question**.
+
+   **Manual points:** back in the lobby, press **± Points** on the Players card. Each
+   player gets **−50** / **+50** buttons and **Custom** for any amount (Add or
+   Subtract). The player sees a "The host gave you +50 points!" notice. Scores never
+   go below 0. Only available while you're choosing the next question.
 5. **Options:** pick *Options*, fill in 3–4 options, tick **two** of them as correct.
    Players now get multi-select with a confirm button (tick exactly one option instead
    and it becomes single-choice, submitting on tap).
@@ -106,6 +111,14 @@ simulating a crowd on one machine.
    players: the first two are correct (ends are included), the last is not. One number
    (`42`) means exactly that number. Ranges can also be written `70 - 90`, `70 to 90`
    or `70 til 90`; decimals take a dot or a comma.
+
+   **4×4 grid:** pick *4×4 grid (you grade)*. Optionally type column headings
+   (`Capital`, `River`, `Animal`, `Food`) and row headings (`A`–`D`), and set points per
+   correct cell (default 25). There is no answer key. Players fill 16 text cells; the
+   grid saves itself as they type and again just before time runs out. When answers
+   close, the host lands on **Grade the grids**: tap every correct cell (it turns
+   green), or use **All correct** / **None**, and optionally type a total to override.
+   **Show results to players** shows each player their own grid with the verdicts.
 6. **Drawing:** pick *Drawing + guess*, set drawing time 40s and guessing time 30s.
    Each player gets a *different* secret word and a canvas. Draw with the mouse (or a
    finger on a phone) and press **Send drawing** — or just keep drawing, it auto-sends
@@ -256,10 +269,12 @@ string anywhere else — import it from there.
 | `host:lockQuestion` | — | host | closes answering early |
 | `host:lockGuessing` | — | host | closes drawing-guessing early |
 | `host:gradeGuess` | `{guesserId, correct, points?}` | host | manual grading of one drawing guess |
+| `host:gradeGrid` | `{playerId, marks, points?}` | host | grade one player's 4×4 grid: `marks` is all 16 cells (true = correct); `points` overrides the total, `null` clears the override |
 | `host:revealResults` | — | host | ends review → per-question results |
 | `host:nextQuestion` | — | host | results → question builder |
 | `host:endQuiz` | — | host | → final leaderboard |
 | `host:closeRoom` | — | host | lobby only: deletes the room; everyone gets `session:invalid` (`room_closed`) |
+| `host:adjustScore` | `{playerId, amount}` | host | lobby only: add (`amount > 0`) or take away points by hand; a score never goes below 0 |
 | `player:joinRoom` | `{roomCode}` | player | validates the code → replies `join:accepted` |
 | `player:setName` | `{clientId, name}` | player | completes the join |
 | `player:submitAnswer` | `{questionId, value}` | player | text answer, or an array of option ids |

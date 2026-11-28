@@ -70,10 +70,16 @@
       </div>
 
       <div class="card">
-        <h2 class="card-title">Players <span class="pill" id="host-player-count">0</span></h2>
+        <h2 class="card-title card-title-row">
+          <span>Players <span class="pill" id="host-player-count">0</span></span>
+          <button class="btn btn-ghost btn-sm" type="button" id="btn-adjust-points"
+                  aria-expanded="false" aria-controls="host-adjust-list" hidden>± Points</button>
+        </h2>
         <ul class="player-list" id="host-player-list">
           <li class="empty">Nobody yet — share the code above.</li>
         </ul>
+        <!-- Points editor: replaces the plain list while open. Built by host.js. -->
+        <ul class="player-list adjust-list" id="host-adjust-list" hidden></ul>
       </div>
 
       <div class="card card-builder">
@@ -113,6 +119,31 @@
               One number (42) or a range (70-90). In a range every number from the
               lowest to the highest is correct, both ends included. Decimals: 2.5 or 2,5.
             </p>
+          </div>
+
+          <!-- grid: 4x4 text answers, graded by the host -->
+          <div class="type-fields" data-for-type="grid" hidden>
+            <p class="sub small">
+              Optional headings — leave them all blank for a plain numbered grid.
+            </p>
+            <span class="field-label">Column headings</span>
+            <div class="grid-label-inputs" id="q-grid-columns">
+              <input class="input" type="text" maxlength="40" placeholder="Column 1" aria-label="Column 1 heading">
+              <input class="input" type="text" maxlength="40" placeholder="Column 2" aria-label="Column 2 heading">
+              <input class="input" type="text" maxlength="40" placeholder="Column 3" aria-label="Column 3 heading">
+              <input class="input" type="text" maxlength="40" placeholder="Column 4" aria-label="Column 4 heading">
+            </div>
+            <span class="field-label">Row headings</span>
+            <div class="grid-label-inputs" id="q-grid-rows">
+              <input class="input" type="text" maxlength="40" placeholder="Row 1" aria-label="Row 1 heading">
+              <input class="input" type="text" maxlength="40" placeholder="Row 2" aria-label="Row 2 heading">
+              <input class="input" type="text" maxlength="40" placeholder="Row 3" aria-label="Row 3 heading">
+              <input class="input" type="text" maxlength="40" placeholder="Row 4" aria-label="Row 4 heading">
+            </div>
+            <label class="field">
+              <span class="field-label">Points per correct cell</span>
+              <input class="input input-num" id="q-grid-points" type="number" min="0" max="1000" step="1" value="25">
+            </label>
           </div>
 
           <!-- multi_select -->
@@ -198,8 +229,9 @@
   <!-- ==================== HOST: manual review of drawing guesses ==================== -->
   <section class="screen screen-wide" id="screen-host-review" hidden>
     <div class="card">
-      <h2 class="card-title">Grade the guesses <span class="pill" id="review-remaining"></span></h2>
-      <p class="sub">
+      <h2 class="card-title"><span id="review-title">Grade the guesses</span> <span class="pill" id="review-remaining"></span></h2>
+      <!-- Text is swapped by host.js for grid questions. -->
+      <p class="sub" id="review-help">
         Each card shows a drawing, the word it was meant to be, and what the guesser said.
         Mark each one right or wrong — this is the only scoring for drawing questions.
       </p>

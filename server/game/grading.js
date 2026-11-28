@@ -67,6 +67,11 @@ const GRADERS = {
   [QUESTION_TYPES.DRAWING]() {
     return null;
   },
+
+  /** Grids have no answer key: the host ticks correct cells in HOST_REVIEW. */
+  [QUESTION_TYPES.GRID]() {
+    return null;
+  },
 };
 
 /**
