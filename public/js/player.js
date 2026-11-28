@@ -95,10 +95,32 @@
   function renderWaiting(snapshot, message) {
     clearCanvas();
     ui.setText('player-name', snapshot.you.name);
-    ui.setText('player-score', `${snapshot.you.score} points`);
     ui.setText('player-waiting-text', message);
     ui.setText('player-count', String(snapshot.players.length));
 
+    // Once at least one question has been played, the waiting screen doubles
+    // as the standings: ranked scoreboard + "2nd place" under your name.
+    // Before that there are no scores, so it's just who's in the room.
+    const showStandings = snapshot.totalQuestions > 0;
+    ui.setHidden('player-room-card', showStandings);
+    ui.setHidden('player-standings-card', !showStandings);
+
+    if (showStandings) {
+      const ranked = ui.rankPlayers(snapshot.players);
+      ui.renderLeaderboard($('player-standings'), ranked, snapshot.you.id);
+      const me = ranked.find((p) => p.id === snapshot.you.id);
+      const tied = me && ranked.filter((p) => p.rank === me.rank).length > 1;
+      ui.setText(
+        'player-score',
+        me
+          ? `${tied ? 'Tied for ' : ''}${ui.ordinal(me.rank)} place · ${snapshot.you.score} points`
+          : `${snapshot.you.score} points`
+      );
+      ui.showScreen('screen-player-lobby');
+      return;
+    }
+
+    ui.setText('player-score', `${snapshot.you.score} points`);
     ui.replaceChildren(
       $('player-list'),
       snapshot.players.map((player) =>

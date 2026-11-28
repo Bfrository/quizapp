@@ -174,6 +174,29 @@
   }
 
   /**
+   * sortByScore + a 1-based `rank`, shared on ties (two players on 200 are
+   * both 1st, the next is 3rd) -- the same rule as server/game/scoring.js
+   * #rankPlayers, for screens whose snapshot isn't pre-ranked.
+   */
+  function rankPlayers(players) {
+    let lastScore = null;
+    let lastRank = 0;
+    return sortByScore(players).map((player, index) => {
+      const rank = player.score === lastScore ? lastRank : index + 1;
+      lastScore = player.score;
+      lastRank = rank;
+      return Object.assign({}, player, { rank });
+    });
+  }
+
+  /** 1 -> "1st", 2 -> "2nd", 11 -> "11th", 22 -> "22nd". */
+  function ordinal(n) {
+    const mod100 = n % 100;
+    if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+    return n + ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th');
+  }
+
+  /**
    * One-line description of a steal (snapshot.steal) for any screen.
    * `youId` personalises it ("You stole…", "…from you"); pass null for the host.
    * @returns {string} '' when there is no steal to describe
@@ -248,6 +271,8 @@
     replaceChildren,
     renderLeaderboard,
     sortByScore,
+    rankPlayers,
+    ordinal,
     showScreen,
     currentScreen,
     toast,

@@ -282,9 +282,15 @@
       <p class="pill" id="player-score">0 points</p>
       <p class="sub waiting" id="player-waiting-text">Waiting for the host to start…</p>
     </div>
-    <div class="card">
+    <!-- Before the first question: who's here. -->
+    <div class="card" id="player-room-card">
       <h2 class="card-title">In the room <span class="pill" id="player-count">0</span></h2>
       <ul class="player-list" id="player-list"></ul>
+    </div>
+    <!-- Once a question has been played: the ranked standings. -->
+    <div class="card" id="player-standings-card" hidden>
+      <h2 class="card-title">Scoreboard</h2>
+      <ol class="leaderboard" id="player-standings"></ol>
     </div>
   </section>
 
