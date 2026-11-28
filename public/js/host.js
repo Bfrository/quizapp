@@ -24,6 +24,7 @@
 
   let renderedQr = null; // avoid re-decoding the same QR image every snapshot
   let reviewSignature = null; // avoid rebuilding grading cards the host is using
+  let lobbyPlayerCount = 0; // for the "close room?" confirmation
 
   // ==========================================================================
   // one-time wiring
@@ -56,6 +57,20 @@
     $('btn-next').addEventListener('click', () => Quiz.net.emit(EVENTS.HOST_NEXT_QUESTION));
     $('btn-end-quiz').addEventListener('click', () => Quiz.net.emit(EVENTS.HOST_END_QUIZ));
     $('btn-end-quiz-lobby').addEventListener('click', () => Quiz.net.emit(EVENTS.HOST_END_QUIZ));
+    $('btn-close-room').addEventListener('click', closeRoom);
+  }
+
+  /**
+   * Close the room from the lobby. Asks first when players would be kicked
+   * out; an empty room just closes. The server answers with SESSION_INVALID
+   * (room_closed), which app.js turns into "back to the start screen".
+   */
+  function closeRoom() {
+    if (lobbyPlayerCount > 0) {
+      const who = lobbyPlayerCount === 1 ? '1 player' : `${lobbyPlayerCount} players`;
+      if (!window.confirm(`Close this room? ${who} will be sent back to the start screen.`)) return;
+    }
+    Quiz.net.emit(EVENTS.HOST_CLOSE_ROOM);
   }
 
   function populateTypeSelect() {
@@ -227,6 +242,9 @@
       asked === 0 ? 'Create the first question' : `Create question ${asked + 1}`
     );
     ui.setHidden('btn-end-quiz-lobby', asked === 0);
+    // Before any question: nothing to score, so offer closing instead.
+    ui.setHidden('btn-close-room', asked !== 0);
+    lobbyPlayerCount = snapshot.players.length;
   }
 
   function renderPlayerList(players) {

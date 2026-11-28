@@ -745,6 +745,21 @@ function closeRoom(code) {
 }
 
 /**
+ * The host shuts the room from the lobby -- e.g. before anyone has played,
+ * when there is nothing worth showing a final leaderboard for. Deliberately
+ * LOBBY-only: mid-question the right exit is endQuiz, which keeps the scores.
+ * Everyone still connected is sent back to the start screen (see the
+ * `roomClosed` listener in server/sockets/index.js).
+ */
+function closeLobby(room) {
+  if (room.phase !== PHASES.LOBBY) {
+    return fail('bad_phase', 'You can only close the room from the lobby. End the quiz instead.');
+  }
+  closeRoom(room.code);
+  return { ok: true };
+}
+
+/**
  * Periodically delete rooms nobody has touched in a while. Without this an
  * abandoned room (and its drawings) would sit in memory until restart.
  * @returns {NodeJS.Timeout} the interval handle, so tests can stop it
@@ -791,6 +806,7 @@ module.exports = {
   submitStealChoice,
   // housekeeping
   closeRoom,
+  closeLobby,
   startJanitor,
   recomputeScores,
 };

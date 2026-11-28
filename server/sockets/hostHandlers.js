@@ -165,6 +165,15 @@ function register(io, socket) {
   socket.on(EVENTS.HOST_END_QUIZ, (payload, ack) =>
     hostAction(socket, ack, (room) => gameState.endQuiz(room))
   );
+
+  /**
+   * HOST_CLOSE_ROOM -- shut the room from the lobby. Every socket in the room
+   * (the host's included) receives SESSION_INVALID { reason: 'room_closed' }
+   * from the `roomClosed` listener in server/sockets/index.js.
+   */
+  socket.on(EVENTS.HOST_CLOSE_ROOM, (payload, ack) =>
+    hostAction(socket, ack, (room) => gameState.closeLobby(room))
+  );
 }
 
 module.exports = { register };

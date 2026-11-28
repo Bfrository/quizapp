@@ -53,7 +53,7 @@ npm run smoke
 ```
 
 [`scripts/smoke-test.js`](scripts/smoke-test.js) drives a host and two players as real
-Socket.io clients through 46 assertions: every question type, case-insensitive matching,
+Socket.io clients through 50 assertions: every question type, case-insensitive matching,
 the "never your own drawing" shuffle, manual grading (including the host changing their
 mind), player *and* host reconnect, the auto-lock timer, the steal phase, and the snapshot boundary — it
 asserts that correct answers and `correct` option flags never reach a player. Run it
@@ -253,6 +253,7 @@ string anywhere else — import it from there.
 | `host:revealResults` | — | host | ends review → per-question results |
 | `host:nextQuestion` | — | host | results → question builder |
 | `host:endQuiz` | — | host | → final leaderboard |
+| `host:closeRoom` | — | host | lobby only: deletes the room; everyone gets `session:invalid` (`room_closed`) |
 | `player:joinRoom` | `{roomCode}` | player | validates the code → replies `join:accepted` |
 | `player:setName` | `{clientId, name}` | player | completes the join |
 | `player:submitAnswer` | `{questionId, value}` | player | text answer, or an array of option ids |

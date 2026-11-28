@@ -18,7 +18,7 @@
   const { $ } = ui;
 
   /** Room code from a scanned QR link (`/?room=bravepanda`), if any. */
-  const roomFromUrl = Quiz.TEXT.normalizeRoomCode(
+  let roomFromUrl = Quiz.TEXT.normalizeRoomCode(
     new URLSearchParams(window.location.search).get('room') || ''
   );
 
@@ -185,14 +185,29 @@
       $('input-display-name').focus();
     });
 
-    /** A stored session could not be restored -- start over cleanly. */
+    /**
+     * The session is over: it couldn't be restored, or the room was closed
+     * (by the host, or by the idle-room janitor) -- start over cleanly.
+     */
     Quiz.net.on(EVENTS.SESSION_INVALID, (payload) => {
+      const reason = payload && payload.reason;
+      const wasHost = identity.getSession().role === 'host';
       identity.clearSession();
       Quiz.host.reset();
       Quiz.player.reset();
       ui.setHidden('banner-offline', true);
       ui.setHidden('banner-host-gone', true);
-      ui.toast(INVALID_SESSION_MESSAGES[payload && payload.reason] || 'Your session has ended.');
+      // A QR-scan URL (?room=...) would otherwise try to rejoin the dead room
+      // on the next refresh -- or on the next socket reconnect.
+      if (window.location.search) {
+        window.history.replaceState(null, '', window.location.pathname);
+      }
+      roomFromUrl = '';
+      ui.toast(
+        wasHost && reason === 'room_closed'
+          ? 'Room closed.'
+          : INVALID_SESSION_MESSAGES[reason] || 'Your session has ended.'
+      );
       ui.showScreen('screen-landing');
     });
 

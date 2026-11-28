@@ -42,6 +42,8 @@
  *   HOST_REVEAL_RESULTS  { }        finish review -> per-question results
  *   HOST_NEXT_QUESTION   { }        results -> question builder
  *   HOST_END_QUIZ        { }        -> final leaderboard
+ *   HOST_CLOSE_ROOM      { }        LOBBY only: delete the room; everyone
+ *                                   gets SESSION_INVALID { reason: 'room_closed' }
  *
  *   PLAYER_JOIN_ROOM     { roomCode }                      -> JOIN_ACCEPTED
  *   PLAYER_SET_NAME      { name }    completes the join, adds player to room
@@ -83,6 +85,7 @@
     HOST_REVEAL_RESULTS: 'host:revealResults',
     HOST_NEXT_QUESTION: 'host:nextQuestion',
     HOST_END_QUIZ: 'host:endQuiz',
+    HOST_CLOSE_ROOM: 'host:closeRoom',
 
     // --- client -> server: player actions ---
     PLAYER_JOIN_ROOM: 'player:joinRoom',

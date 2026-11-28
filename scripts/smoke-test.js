@@ -568,6 +568,40 @@ async function main() {
   });
 
   for (const client of [alice2, bob, host2]) client.socket.disconnect();
+
+  // === closing a room from the lobby =======================================
+  console.log('\nclosing a room from the lobby');
+  const host3 = makeClient('host3');
+  const carol = makeClient('carol');
+  await Promise.all([connected(host3), connected(carol)]);
+  for (const client of [host3, carol]) {
+    await emit(client, EVENTS.SESSION_HELLO, { clientId: client.clientId });
+  }
+  const room3 = await emit(host3, EVENTS.HOST_CREATE_ROOM, { clientId: host3.clientId });
+  await emit(carol, EVENTS.PLAYER_JOIN_ROOM, { roomCode: room3.roomCode });
+  await emit(carol, EVENTS.PLAYER_SET_NAME, { clientId: carol.clientId, name: 'Carol' });
+  await waitFor(host3, (s) => s.players.length === 1, 'Carol in the lobby');
+
+  const carolKicked = new Promise((resolve) =>
+    carol.socket.once(EVENTS.SESSION_INVALID, resolve)
+  );
+  const hostKicked = new Promise((resolve) =>
+    host3.socket.once(EVENTS.SESSION_INVALID, resolve)
+  );
+  const playerClose = await emit(carol, EVENTS.HOST_CLOSE_ROOM, {});
+  check('a player cannot close the room', () => assert.equal(playerClose.ok, false));
+
+  const closeResult = await emit(host3, EVENTS.HOST_CLOSE_ROOM, {});
+  check('host can close the room before any question', () => assert.equal(closeResult.ok, true));
+  const [carolReason, hostReason] = await Promise.all([carolKicked, hostKicked]);
+  check('everyone in the room is told it closed', () => {
+    assert.equal(carolReason.reason, 'room_closed');
+    assert.equal(hostReason.reason, 'room_closed');
+  });
+  const rejoin = await emit(carol, EVENTS.PLAYER_JOIN_ROOM, { roomCode: room3.roomCode });
+  check('a closed room cannot be joined again', () => assert.equal(rejoin.ok, false));
+
+  for (const client of [host3, carol]) client.socket.disconnect();
   console.log(`\n${passed} checks passed\n`);
 }
 
